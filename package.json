@@ -6,21 +6,42 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "eval": "tsx scripts/eval.ts",
+    "test": "node scripts/tests/test-copilot.mjs",
+    "gen:seed": "node scripts/gen-demo-seed.mjs",
+    "gen:invoices": "node scripts/gen-sample-invoices.mjs",
+    "verify:rls": "tsx scripts/verify-rls.ts"
   },
   "dependencies": {
+    "@ai-sdk/amazon-bedrock": "^5.0.159",
+    "@ai-sdk/react": "^4.0.199",
+    "@aws-amplifygen3/auth-js": "^1.0.0",
+    "@aws-amplifygen3/backend-client-js": "^1.0.0",
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/credential-providers": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "ai": "^7.1.4",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.89.0",
     "next": "16.5.1",
+    "node-sql-parser": "^5.4.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
+    "@types/pdfkit": "^0.17.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "pdfkit": "^0.21.0",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }
