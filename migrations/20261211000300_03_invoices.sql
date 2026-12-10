@@ -86,7 +86,6 @@ create table public.invoice_lines (
   pack_size numeric,
   pack_unit text,
   bbox jsonb,
-  embedding vector(256),
   created_at timestamptz not null default now()
 );
 

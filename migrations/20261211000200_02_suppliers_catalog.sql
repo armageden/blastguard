@@ -39,7 +39,6 @@ create table public.catalog_items (
   normalized_name text not null,
   pack_size numeric,
   pack_unit text,
-  embedding vector(256),
   created_at timestamptz not null default now()
 );
 
