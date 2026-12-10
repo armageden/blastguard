@@ -295,7 +295,7 @@ function LiveAuditCard() {
         </div>
         {state === 'idle' && (
           <div className="font-mono text-[10px] text-bone-faint mt-2">
-            no invoice handy? <a className="underline decoration-line underline-offset-2" href="/sample-invoices/sy11230.pdf" download>download a sample</a>
+            no invoice handy? <a className="underline decoration-line underline-offset-2" href="/sample-invoices/sy12100.pdf" download>download a sample</a>
           </div>
         )}
       </Card>

@@ -49,7 +49,7 @@ export default function Landing() {
         </div>
 
         <div className="bg-ink-2 border border-line rounded-md p-6 rise-in rise-in-2">
-          <div className="font-mono text-[10px] tracking-[0.2em] text-bone-faint mb-4">HAZELWOOD KITCHEN &amp; BAR — 6 MONTHS</div>
+          <div className="font-mono text-[10px] tracking-[0.2em] text-bone-faint mb-4">HAZELWOOD KITCHEN &amp; BAR — THE SEEDED 6 MONTHS</div>
           <div className="space-y-1 font-mono text-[13px]">
             {[
               ['Jul 27', 'Chicken breast +5.6% vs contract', '$3.60', 'text-ember'],
@@ -74,6 +74,7 @@ export default function Landing() {
             <span className="font-mono text-[10px] tracking-[0.2em] text-bone-faint">ALREADY RECOVERED</span>
             <span className="font-display text-xl font-semibold text-sage">$120.45</span>
           </div>
+          <p className="mt-3 font-mono text-[10px] text-bone-faint/80">seeded baseline — upload your own invoice in the demo and watch these grow</p>
         </div>
       </section>
 
@@ -117,7 +118,7 @@ export default function Landing() {
             href="/demo"
             className="group inline-flex items-center gap-2 text-ember hover:text-ember-hot font-medium transition-colors shrink-0"
           >
-            See $261.27 recovered <ArrowRight size={16} className="transition-transform group-hover:translate-x-0.5" />
+            See the $261.27 pipeline <ArrowRight size={16} className="transition-transform group-hover:translate-x-0.5" />
           </Link>
         </div>
       </section>
