@@ -15,10 +15,26 @@ aws-cli/2.43.6 (user-local install at /home/backlog/.local/bin/aws)
 ```
 
 ```
-$ aws agent-toolkit list-installed-skills   # (or ls of the skills dir)
-/home/backlog/.agents/skills/aws-amplify/SKILL.md
-/home/backlog/.agents/skills/aws-amplify/references/…   # 40+ reference docs
+$ aws agent-toolkit list-installed-skills
+{
+    "skills": [
+        {
+            "agent": "Universal (Codex, Devin, Gemini CLI, OpenCode, Windsurf)",
+            "name": "aws-amplify",
+            "path": "/home/backlog/.agents/skills/aws-amplify/SKILL.md"
+        }
+    ]
+}
 ```
+
+98 reference documents ship with the skill under
+`/home/backlog/.agents/skills/aws-amplify/references/`. The deployment
+history is itself proof of use: `aws amplifygen3 deployment list` shows the
+exact command sequence the skill's `backend-deploy.md` prescribes —
+deploy, integration add for S3 and Bedrock (the `--arn`-pinned
+`us.amazon.nova-2-lite-v1:0` inference profile), redeploy — including the
+lint-fix cycle (`db lint --env preview` driving migrations 08–11) that the
+skill's migrations references mandate.
 
 ## How it was used in this build
 
