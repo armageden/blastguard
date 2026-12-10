@@ -1,0 +1,237 @@
+// BlastGuard eval harness — the quantitative proof behind every claim in the
+// README, the article, and the video. Replays the planted demo corpus through
+// the SAME detection core the server runs (src/lib/ingest/detect.ts — no copy,
+// no mock) and scores it against ground truth.
+//
+//   npm run eval
+//
+// Exit code is non-zero if precision, recall or dollar accuracy regress.
+
+import { detectFlags, type CatalogContext, type DetectLine } from '../src/lib/ingest/detect';
+import { invoices, catalog, expectations, TAX_RATE } from '../eval/demo-dataset.mjs';
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// ---- rebuild the world the reconciler would see -----------------------------
+// Process invoices in chronological order; for each line, trailing stats come
+// from prior invoice lines on the same catalog item — exactly what reconcile.ts
+// computes in SQL against the live database.
+
+const catalogByKey = new Map(catalog.map((c) => [c.key, c]));
+const sorted = [...invoices].sort((a, b) => a.date.localeCompare(b.date));
+
+// priorObservations[catalogKey] = array of unit prices seen on earlier invoices
+const priorObservations = new Map<string, number[]>();
+const seenInvoiceKeys = new Map<string, { supplier: string; number: string; date: string; total: number }>();
+
+function invoiceTotals(inv: (typeof invoices)[number]) {
+  const subtotal = r2(
+    inv.lines.reduce((acc, [, , qty, , price, printedExt]) => {
+      const ext = printedExt != null ? printedExt : r2((qty as number) * (price as number));
+      return acc + ext;
+    }, 0),
+  );
+  const tax = inv.untaxed ? 0 : r2(subtotal * TAX_RATE);
+  return { subtotal, tax, total: r2(subtotal + tax) };
+}
+
+type Outcome = {
+  invoice: string;
+  expected: { type: string; line: number | null; amount: number | null }[];
+  detected: { type: string; line: number | null; amount: number }[];
+};
+
+const outcomes: Outcome[] = [];
+
+for (const inv of sorted) {
+  const lines: DetectLine[] = inv.lines.map(([, desc, qty, unit, price, printedExt], i) => ({
+    line_number: i,
+    raw_description: desc as string,
+    quantity: qty as number,
+    unit: unit as string,
+    unit_price: price as number,
+    extended: printedExt != null ? (printedExt as number) : r2((qty as number) * (price as number)),
+    ...((): { pack_size?: number; pack_unit?: string } => {
+      const opts = (inv.lines[i] as any[])[6];
+      return opts ? { pack_size: opts.packSize, pack_unit: opts.packUnit } : {};
+    })(),
+  }));
+
+  const catalogByLine = new Map<number, CatalogContext>();
+  inv.lines.forEach(([catKey], i) => {
+    if (!catKey) return;
+    const cat = catalogByKey.get(catKey as string)!;
+    const prior = priorObservations.get(catKey as string) ?? [];
+    const avg = prior.length ? prior.reduce((a, b) => a + b, 0) / prior.length : null;
+    const stddev =
+      prior.length >= 2 ? Math.sqrt(prior.reduce((a, b) => a + (b - avg!) ** 2, 0) / (prior.length - 1)) : null;
+    catalogByLine.set(i, {
+      catalog_item_id: catKey as string,
+      canonical_name: cat.name,
+      agreed_unit_price: cat.agreed,
+      pack_size: cat.packSize,
+      pack_unit: cat.packUnit,
+      trailing_avg: avg != null ? r2(avg) : null,
+      trailing_stddev: stddev != null ? r2(stddev) : null,
+      trailing_count: prior.length,
+    });
+  });
+
+  const { total } = invoiceTotals(inv);
+  const dup = inv.duplicateOf ? seenInvoiceKeys.get(`${inv.supplier}:${inv.number}`) : undefined;
+  // NOTE: a genuine duplicate check is supplier+number in history, independent
+  // of the dataset's duplicateOf marker — compute it honestly:
+  const dupKey = `${inv.supplier}:${inv.number}`;
+  const realDup = seenInvoiceKeys.has(dupKey) ? seenInvoiceKeys.get(dupKey) : null;
+
+  const detected = detectFlags({
+    lines,
+    catalogByLine,
+    duplicateOf: realDup ? { invoice_number: realDup.number, invoice_date: realDup.date, total: realDup.total } : null,
+    invoiceTotal: total,
+  }).map((f) => ({
+    type: f.flag_type,
+    line: f.line_number,
+    amount: f.amount,
+  }));
+
+  outcomes.push({
+    invoice: inv.key,
+    expected: ((expectations as Record<string, any[]>)[inv.key] ?? []).map((e) => ({
+      type: e.type,
+      line: e.line,
+      amount: e.amount,
+    })),
+    detected,
+  });
+
+  // advance the world
+  inv.lines.forEach(([catKey, , , unit, price]) => {
+    if (catKey && unit !== 'case') {
+      const arr = priorObservations.get(catKey as string) ?? [];
+      arr.push(price as number);
+      priorObservations.set(catKey as string, arr);
+    }
+  });
+  if (!seenInvoiceKeys.has(dupKey)) seenInvoiceKeys.set(dupKey, { supplier: inv.supplier, number: inv.number, date: inv.date, total });
+}
+
+// ---- scoring ----------------------------------------------------------------
+// A detection matches an expectation when type + line index agree. Amount
+// accuracy is scored separately and exactly: detected dollar total per invoice
+// must equal expected dollar total per invoice.
+
+let tp = 0;
+let fp = 0;
+let fn = 0;
+let dollarErrors: string[] = [];
+const linesOut: string[] = [];
+
+for (const o of outcomes) {
+  const exp = o.expected;
+  const det = o.detected;
+  const matched = new Set<number>();
+  let invFp = 0;
+  for (const d of det) {
+    const hit = exp.findIndex((e, i) => !matched.has(i) && e.type === d.type && e.line === d.line);
+    if (hit >= 0) {
+      matched.add(hit);
+      tp++;
+    } else {
+      fp++;
+      invFp++;
+    }
+  }
+  const invFn = exp.length - matched.size;
+  fn += invFn;
+
+  const expAmount = r2(exp.reduce((a, e) => a + (e.amount ?? 0), 0));
+  const detAmount = r2(det.filter((d) => d.type !== 'duplicate_invoice').reduce((a, d) => a + d.amount, 0));
+  const expHasNullAmount = exp.some((e) => e.amount == null);
+  const amountOk = expHasNullAmount ? true : Math.abs(expAmount - detAmount) < 0.005;
+
+  const status = invFp === 0 && invFn === 0 && amountOk ? 'PASS' : 'FAIL';
+  linesOut.push(
+    `${status === 'PASS' ? '✓' : '✗'} ${o.invoice.padEnd(9)} expected ${exp.length} flag(s) $${expAmount.toFixed(2)} · detected ${det.length} flag(s) $${detAmount.toFixed(2)}${amountOk ? '' : '  ← DOLLAR MISMATCH'}`,
+  );
+  if (!amountOk) dollarErrors.push(o.invoice);
+  for (const d of det) {
+    linesOut.push(`    ${d.type} line ${d.line} $${d.amount.toFixed(2)}`);
+  }
+}
+
+// tricky negatives: invoices that must produce ZERO flags
+const negatives: { name: string; run: () => number }[] = [
+  {
+    name: 'clean invoice at contract prices',
+    run: () =>
+      detectFlags({
+        lines: [
+          { line_number: 0, raw_description: 'CHICKEN BRST', quantity: 20, unit: 'lb', unit_price: 3.2, extended: 64 },
+        ],
+        catalogByLine: new Map([
+          [0, { catalog_item_id: 'x', canonical_name: 'Chicken', agreed_unit_price: 3.2, pack_size: 10, pack_unit: 'lb', trailing_avg: 3.2, trailing_stddev: 0, trailing_count: 4 }],
+        ]),
+        invoiceTotal: 64,
+      }).length,
+  },
+  {
+    name: 'small price wiggle under threshold (3.9%)',
+    run: () =>
+      detectFlags({
+        lines: [
+          { line_number: 0, raw_description: 'MYSTERY ITEM', quantity: 10, unit: 'lb', unit_price: 10.39, extended: 103.9 },
+        ],
+        catalogByLine: new Map([
+          [0, { catalog_item_id: 'y', canonical_name: 'Mystery', agreed_unit_price: null, pack_size: null, pack_unit: null, trailing_avg: 10.0, trailing_stddev: 0.2, trailing_count: 5 }],
+        ]),
+        invoiceTotal: 103.9,
+      }).length,
+  },
+  {
+    name: 'price DROP is never flagged',
+    run: () =>
+      detectFlags({
+        lines: [
+          { line_number: 0, raw_description: 'CHICKEN BRST', quantity: 20, unit: 'lb', unit_price: 2.9, extended: 58 },
+        ],
+        catalogByLine: new Map([
+          [0, { catalog_item_id: 'x', canonical_name: 'Chicken', agreed_unit_price: 3.2, pack_size: 10, pack_unit: 'lb', trailing_avg: 3.2, trailing_stddev: 0, trailing_count: 4 }],
+        ]),
+        invoiceTotal: 58,
+      }).length,
+  },
+];
+
+let negativesPass = 0;
+const negLines: string[] = [];
+for (const n of negatives) {
+  const count = n.run();
+  if (count === 0) {
+    negativesPass++;
+    negLines.push(`✓ ${n.name} — 0 flags, as required`);
+  } else {
+    negLines.push(`✗ ${n.name} — ${count} FALSE POSITIVE(S)`);
+  }
+}
+
+// ---- report ------------------------------------------------------------------
+const precision = tp + fp > 0 ? tp / (tp + fp) : 1;
+const recall = tp + fn > 0 ? tp / (tp + fn) : 1;
+const totalExpected = outcomes.reduce((a, o) => a + o.expected.length, 0);
+const dollarsExact = dollarErrors.length === 0;
+
+console.log('\n══ BlastGuard eval — detection core, exact arithmetic ══\n');
+console.log(linesOut.join('\n'));
+console.log('\n── tricky negatives (must stay silent) ──\n');
+console.log(negLines.join('\n'));
+console.log('\n── scorecard ──\n');
+console.log(`flags in corpus : ${totalExpected} planted across ${outcomes.length} invoices`);
+console.log(`precision       : ${(precision * 100).toFixed(1)}%  (${tp} true / ${fp} false positives)`);
+console.log(`recall          : ${(recall * 100).toFixed(1)}%  (${fn} missed)`);
+console.log(`dollar accuracy : ${dollarsExact ? 'EXACT — every flag to the cent' : `OFF on ${dollarErrors.join(', ')}`}`);
+console.log(`tricky negatives: ${negativesPass}/${negatives.length} silent`);
+
+const pass = precision === 1 && recall === 1 && dollarsExact && negativesPass === negatives.length;
+console.log(`\n${pass ? '✓ EVAL PASS — detection is exact on the planted corpus' : '✗ EVAL FAIL'}\n`);
+process.exit(pass ? 0 : 1);
