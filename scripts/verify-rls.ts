@@ -19,9 +19,11 @@ const url = process.env.AMPLIFY_BACKEND_URL;
 const key = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY;
 if (!url || !key) {
   console.error('AMPLIFY_BACKEND_URL and AMPLIFY_BACKEND_PUBLISHABLE_KEY are required.');
-  console.error('After deploy: aws amplifygen3 backend env list --env preview  (or copy from the console)');
+  console.error('After deploy: copy them from the Amplify console environment variables.');
   process.exit(1);
 }
+const backendUrl: string = url;
+const publishableKey: string = key;
 
 let passed = 0;
 let failed = 0;
@@ -35,10 +37,10 @@ function check(name: string, ok: boolean, detail = '') {
   }
 }
 
-const anon = createClient(url, key);
+const anon = createClient(backendUrl, publishableKey);
 
 async function makeTenant(label: string) {
-  const c = createClient(url, key, { auth: { sessionStore: 'localStorage' } });
+  const c = createClient(backendUrl, publishableKey);
   const email = `rls-probe-${label}-${Date.now()}@example.com`;
   const password = `Probe-${Math.random().toString(36).slice(2)}-9x`;
   const up = await c.auth.signUp.email({ email, password, name: label });

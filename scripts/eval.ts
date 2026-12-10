@@ -27,7 +27,7 @@ const seenInvoiceKeys = new Map<string, { supplier: string; number: string; date
 function invoiceTotals(inv: (typeof invoices)[number]) {
   const subtotal = r2(
     inv.lines.reduce((acc, [, , qty, , price, printedExt]) => {
-      const ext = printedExt != null ? printedExt : r2((qty as number) * (price as number));
+      const ext = printedExt != null ? Number(printedExt) : r2(Number(qty) * Number(price));
       return acc + ext;
     }, 0),
   );
