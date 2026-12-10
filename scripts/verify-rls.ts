@@ -59,74 +59,81 @@ async function bootstrap(c: any, name: string) {
   return rest.id as string;
 }
 
-console.log('\n══ verify:rls — live-database isolation proof ══\n');
-console.log(`backend: ${url}\n`);
+async function main() {
+  console.log('\n══ verify:rls — live-database isolation proof ══\n');
+  console.log(`backend: ${url}\n`);
 
-// ---- setup -------------------------------------------------------------------
-console.log('signing up two throwaway tenants…');
-const tenantA = await makeTenant('alpha');
-const tenantB = await makeTenant('beta');
-const restA = await bootstrap(tenantA, 'Alpha Probe Kitchen');
-const restB = await bootstrap(tenantB, 'Beta Probe Kitchen');
-console.log(`tenant A: ${restA}\ntenant B: ${restB}\n`);
+  // ---- setup -------------------------------------------------------------------
+  console.log('signing up two throwaway tenants…');
+  const tenantA = await makeTenant('alpha');
+  const tenantB = await makeTenant('beta');
+  const restA = await bootstrap(tenantA, 'Alpha Probe Kitchen');
+  const restB = await bootstrap(tenantB, 'Beta Probe Kitchen');
+  console.log(`tenant A: ${restA}\ntenant B: ${restB}\n`);
 
-// plant a supplier + invoice + flag in B (as B, through B's own RLS)
-const { data: supB } = await tenantB.from('suppliers').insert({ restaurant_id: restB, name: 'Beta Secret Supplier' }).select().single();
-const { data: invB } = await tenantB
-  .from('invoices')
-  .insert({ restaurant_id: restB, supplier_id: supB.id, invoice_number: 'SECRET-1', total: 999.0, status: 'audited' })
-  .select()
-  .single();
-await tenantB.from('flags').insert({
-  restaurant_id: restB,
-  invoice_id: invB.id,
-  flag_type: 'price_creep',
-  amount: 123.45,
-  evidence: { summary: 'beta-secret-flag' },
-  status: 'open',
+  // plant a supplier + invoice + flag in B (as B, through B's own RLS)
+  const { data: supB } = await tenantB.from('suppliers').insert({ restaurant_id: restB, name: 'Beta Secret Supplier', normalized_name: 'beta secret supplier' }).select().single();
+  const { data: invB } = await tenantB
+    .from('invoices')
+    .insert({ restaurant_id: restB, supplier_id: supB.id, invoice_number: 'SECRET-1', total: 999.0, status: 'analyzed' })
+    .select()
+    .single();
+  await tenantB.from('flags').insert({
+    restaurant_id: restB,
+    invoice_id: invB.id,
+    flag_type: 'price_creep',
+    amount: 123.45,
+    evidence: { summary: 'beta-secret-flag' },
+    status: 'open',
+  });
+
+  // ---- 1. cross-tenant reads ---------------------------------------------------
+  const aReadInv = await tenantA.from('invoices').select('id').eq('id', invB.id);
+  check('tenant A reading tenant B invoice → zero rows (not an error)', (aReadInv.data ?? []).length === 0 && !aReadInv.error);
+
+  const aReadAll = await tenantA.from('invoices').select('id, restaurant_id');
+  check('tenant A full-table scan sees only its own rows', (aReadAll.data ?? []).every((r: any) => r.restaurant_id === restA));
+
+  const aReadFlags = await tenantA.from('flags').select('id').eq('invoice_id', invB.id);
+  check('tenant A reading tenant B flags → zero rows', (aReadFlags.data ?? []).length === 0);
+
+  // ---- 2. cross-tenant writes --------------------------------------------------
+  const aWrite = await tenantA.from('invoices').insert({ restaurant_id: restB, invoice_number: 'INJECTED', total: 1 });
+  check('tenant A inserting into tenant B → refused', !!aWrite.error, aWrite.error ? aWrite.error.code ?? aWrite.error.message : 'NO ERROR — WRITE SUCCEEDED');
+
+  const aUpdate = await tenantA.from('invoices').update({ total: 0 }).eq('id', invB.id).select();
+  check('tenant A updating tenant B invoice → no rows affected', !(aUpdate.data ?? []).length);
+
+  // ---- 3. anon cannot read tenant tables ---------------------------------------
+  const anonInv = await anon.from('invoices').select('id').limit(1);
+  check('anon reading invoices → permission denied', !!anonInv.error, anonInv.error ? undefined : 'NO ERROR — ANON READ ROWS');
+
+  const anonSup = await anon.from('suppliers').select('id').limit(1);
+  check('anon reading suppliers → permission denied', !!anonSup.error);
+
+  // ---- 4. anon fixed-shape demo windows work -----------------------------------
+  const dash = await anon.rpc('demo_dashboard');
+  check('anon CAN read demo_dashboard (fixed-shape window)', !dash.error && !!(dash.data as any)?.totals, dash.error?.message);
+
+  const noOtherRpc = await anon.rpc('match_lines', { p_restaurant: restA, p_invoice: '00000000-0000-0000-0000-000000000000' });
+  check('anon CANNOT call internal match_lines RPC', !!noOtherRpc.error);
+
+  // ---- 5. copilot-shaped attack dies at Postgres --------------------------------
+  // exactly what the copilot would do if fully compromised: query the flat view
+  // as anon, and try to escape to raw tables
+  const flat = await anon.from('copilot_lines').select('invoice_number').limit(3);
+  check('copilot flat view as anon → permission denied (tenant data invisible)', !!flat.error, flat.error ? undefined : `READ ${flat.data?.length} ROWS`);
+
+  const rawEscape = await anon.from('invoice_lines').select('id').limit(1);
+  check('copilot escaping to raw invoice_lines as anon → refused', !!rawEscape.error);
+
+  // ---- report --------------------------------------------------------------------
+  console.log(`\n${passed} passed, ${failed} failed`);
+  console.log(failed === 0 ? '\n✓ RLS VERIFIED — the walls are real\n' : '\n✗ RLS FAILURES — do not ship\n');
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error("verify:rls crashed:", err?.message ?? err);
+  process.exit(1);
 });
-
-// ---- 1. cross-tenant reads ---------------------------------------------------
-const aReadInv = await tenantA.from('invoices').select('id').eq('id', invB.id);
-check('tenant A reading tenant B invoice → zero rows (not an error)', (aReadInv.data ?? []).length === 0 && !aReadInv.error);
-
-const aReadAll = await tenantA.from('invoices').select('id, restaurant_id');
-check('tenant A full-table scan sees only its own rows', (aReadAll.data ?? []).every((r: any) => r.restaurant_id === restA));
-
-const aReadFlags = await tenantA.from('flags').select('id').eq('invoice_id', invB.id);
-check('tenant A reading tenant B flags → zero rows', (aReadFlags.data ?? []).length === 0);
-
-// ---- 2. cross-tenant writes --------------------------------------------------
-const aWrite = await tenantA.from('invoices').insert({ restaurant_id: restB, invoice_number: 'INJECTED', total: 1 });
-check('tenant A inserting into tenant B → refused', !!aWrite.error, aWrite.error ? aWrite.error.code ?? aWrite.error.message : 'NO ERROR — WRITE SUCCEEDED');
-
-const aUpdate = await tenantA.from('invoices').update({ total: 0 }).eq('id', invB.id).select();
-check('tenant A updating tenant B invoice → no rows affected', !(aUpdate.data ?? []).length);
-
-// ---- 3. anon cannot read tenant tables ---------------------------------------
-const anonInv = await anon.from('invoices').select('id').limit(1);
-check('anon reading invoices → permission denied', !!anonInv.error, anonInv.error ? undefined : 'NO ERROR — ANON READ ROWS');
-
-const anonSup = await anon.from('suppliers').select('id').limit(1);
-check('anon reading suppliers → permission denied', !!anonSup.error);
-
-// ---- 4. anon fixed-shape demo windows work -----------------------------------
-const dash = await anon.rpc('demo_dashboard');
-check('anon CAN read demo_dashboard (fixed-shape window)', !dash.error && !!(dash.data as any)?.totals, dash.error?.message);
-
-const noOtherRpc = await anon.rpc('match_lines', { p_restaurant: restA, p_invoice: '00000000-0000-0000-0000-000000000000' });
-check('anon CANNOT call internal match_lines RPC', !!noOtherRpc.error);
-
-// ---- 5. copilot-shaped attack dies at Postgres --------------------------------
-// exactly what the copilot would do if fully compromised: query the flat view
-// as anon, and try to escape to raw tables
-const flat = await anon.from('copilot_lines').select('invoice_number').limit(3);
-check('copilot flat view as anon → permission denied (tenant data invisible)', !!flat.error, flat.error ? undefined : `READ ${flat.data?.length} ROWS`);
-
-const rawEscape = await anon.from('invoice_lines').select('id').limit(1);
-check('copilot escaping to raw invoice_lines as anon → refused', !!rawEscape.error);
-
-// ---- report --------------------------------------------------------------------
-console.log(`\n${passed} passed, ${failed} failed`);
-console.log(failed === 0 ? '\n✓ RLS VERIFIED — the walls are real\n' : '\n✗ RLS FAILURES — do not ship\n');
-process.exit(failed === 0 ? 0 : 1);
