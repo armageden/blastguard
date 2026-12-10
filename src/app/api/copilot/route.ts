@@ -1,4 +1,4 @@
-import { convertToModelMessages, createUIMessageStreamResponse, streamText, toUIMessageStream, tool, stepCountIs } from 'ai';
+import { convertToModelMessages, streamText, tool, stepCountIs } from 'ai';
 import { z } from 'zod';
 import { resolveActor } from '@/lib/server/amplify';
 import { firstRestaurantFor, demoRestaurantId, restaurantsFor } from '@/lib/server/tenancy';
@@ -112,5 +112,5 @@ export async function POST(request: Request) {
     },
   });
 
-  return createUIMessageStreamResponse({ stream: toUIMessageStream({ stream: result.stream }) });
+  return result.toUIMessageStreamResponse();
 }

@@ -12,9 +12,12 @@ let client: ReturnType<typeof createClient> | undefined;
  */
 export function backend() {
   if (!client) {
+    // before the first deploy there is no backend env at all; construct with a
+    // dead endpoint so data hooks fail soft into each page's empty state
+    // instead of taking down the whole render tree.
     client = createClient(
-      process.env.AMPLIFY_BACKEND_URL!,
-      process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY!,
+      process.env.AMPLIFY_BACKEND_URL || 'http://backend-not-configured.invalid',
+      process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY || 'unconfigured',
       // the session lives in a cookie on this app's host, so server routes can
       // read it too — one sign-in serves both browser Data API calls (JWT in
       // memory) and server-side resolveActor (forwarded cookie).

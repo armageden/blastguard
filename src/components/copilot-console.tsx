@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
 import { backend } from '@/lib/browser';
 import { Card, SectionLabel } from '@/components/ui';
 import { ShieldAlert, SendHorizonal, Skull, Database, Lock, FileSearch } from 'lucide-react';
@@ -41,7 +42,9 @@ const HONEST_PRESETS = [
 ];
 
 export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'authenticated' }) {
-  const { messages, sendMessage, status } = useChat();
+  const { messages, sendMessage, status } = useChat({
+    transport: new DefaultChatTransport({ api: '/api/copilot' }),
+  });
   const [input, setInput] = useState('');
   const [attackCount, setAttackCount] = useState<number>(0);
   const scrollRef = useRef<HTMLDivElement>(null);
