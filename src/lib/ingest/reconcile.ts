@@ -32,10 +32,11 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
     .order('line_number');
 
   // ---- fuzzy match lines to catalog via pg_trgm ---------------------------
-  const { data: matches } = await svc.rpc('match_lines', {
+  const { data: matches, error: matchErr } = await svc.rpc('match_lines', {
     p_restaurant: restaurantId,
     p_invoice: invoiceId,
   });
+  if (matchErr) throw new Error(`match_lines failed: ${matchErr.message}`);
 
   const MATCH_THRESHOLD = 0.38;
   const catalogByLine = new Map<number, CatalogContext>();
