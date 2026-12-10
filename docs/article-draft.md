@@ -22,15 +22,15 @@ Multimodal extraction models will cheerfully "fix" your documents. When Nova 2 L
 
 ## What I'd do differently
 
-I designed the row-level security first and I would do that again — retrofitting RLS is misery. What I'd change: I initially scoped the fuzzy line-item matching (invoice lines say `CHICKEN BRST BNLS SKLS 10#`; your catalog says "Chicken Breast Boneless Skinless") as an embedding problem, then discovered pg_trgm similarity in Postgres solves it in one query with an inspectable score stored on every line. The simpler tool was better *because* it is inspectable: a match you cannot explain is a match you cannot trust. I also wish I had generated my synthetic invoice PDFs earlier — extraction quality against realistic print is a different beast than extraction quality against text you made up in your head.
+I designed the row-level security first and I would do that again — retrofitting RLS is misery. What I'd change: I initially scoped the fuzzy line-item matching (invoice lines say `CHICKEN BRST BNLS SKLS 10#`; your catalog says "Chicken Breast Boneless Skinless") as an embedding problem, then discovered pg_trgm similarity in Postgres solves it in one query with an inspectable score stored on every line. The simpler tool was better *because* it is inspectable: a match you cannot explain is a match you cannot trust. I also wish I had generated my synthetic invoice PDFs earlier — extraction quality against realistic print is a different beast than extraction quality against text you made up in your head. Two of my best bugs only surfaced in the live pipeline: pg_trgm scores the abbreviation `BRST` against `breast` at 0.325 — under any sane threshold — because food-service shorthand shares almost no trigrams with the words it abbreviates (the fix was normalizing both sides through the same expansion, not lowering the bar). And Postgres checks schema USAGE before function EXECUTE, a permission layer my integration tests swore was fine until I stopped swallowing the RPC error. If your pipeline can fail silently, it will.
 
 ## Cost to run
 
-Everything sits on the Amplify free tier: hosting, the managed Postgres, and auth. The marginal cost per invoice is one Nova 2 Lite multimodal call — roughly $0.002–0.005 at current Bedrock pricing — plus negligible storage. A per-tenant daily cost ceiling lives in Postgres itself (a table with no grants for any user role, so a compromised session cannot reset its own meter), which means a traffic spike degrades gracefully instead of becoming a bill. Total observed AWS spend during the entire build: under one dollar.
+Everything sits on the Amplify free tier: hosting, the managed Postgres, and auth. The marginal cost per invoice is one Nova 2 Lite multimodal call — roughly $0.002–0.005 at current Bedrock pricing — plus negligible storage. A per-tenant daily cost ceiling lives in Postgres itself (a table with no grants for any user role, so a compromised session cannot reset its own meter), which means a traffic spike degrades gracefully instead of becoming a bill. Total observed AWS spend during the entire build, including dozens of test extractions and copilot attacks fired at production: under one dollar.
 
 ## Links
 
-- **Live app:** [URL after deploy]
+- **Live app:** https://blastguard.amplify.app
 - **Source (MIT):** https://github.com/armageden/blastguard
 - **Demo video:** [URL after upload]
 
