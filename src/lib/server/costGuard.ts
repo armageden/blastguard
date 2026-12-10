@@ -6,8 +6,8 @@ import { serviceClient } from './amplify';
 // message, which is what keeps the whole deployment inside the Amplify Basic
 // free tier no matter how much traffic the demo gets.
 export const CEILINGS: Record<string, { units: number; centsPerUnit: number; label: string }> = {
-  extract_calls: { units: 30, centsPerUnit: 1.9, label: 'invoice extractions' },
-  copilot_calls: { units: 60, centsPerUnit: 0.7, label: 'copilot answers' },
+  extract_calls: { units: 50, centsPerUnit: 1.9, label: 'invoice extractions' },
+  copilot_calls: { units: 150, centsPerUnit: 0.7, label: 'copilot answers' },
   embeddings: { units: 300, centsPerUnit: 0.002, label: 'embeddings' },
 };
 
