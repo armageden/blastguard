@@ -38,11 +38,15 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
   const messages = await convertToModelMessages(body.messages ?? []);
 
-  const mode: 'authenticated' | 'anon' = actor.kind === 'user' ? 'authenticated' : 'anon';
+  // demo mode is explicit: /demo/copilot always runs against the public demo
+  // dataset with the anonymous key — even for signed-in visitors — because the
+  // demo's promise is "least privilege possible", not "your data".
+  const wantsDemo = body.mode === 'demo';
+  const mode: 'authenticated' | 'anon' = wantsDemo || actor.kind !== 'user' ? 'anon' : 'authenticated';
 
   let restaurantId: string;
   let restaurantName = 'the demo restaurant';
-  if (actor.kind === 'user') {
+  if (mode === 'authenticated' && actor.kind === 'user') {
     const restaurants = await restaurantsFor(actor.jwt);
     if (!restaurants.length) {
       return Response.json({ error: 'no restaurant — finish setup first' }, { status: 403 });

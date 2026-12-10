@@ -1,11 +1,49 @@
 -- BlastGuard migration 01: extensions, private helpers, tenancy core.
 -- RLS is enabled on every public table here and in every later migration.
 
-create extension if not exists pgcrypto;
-create extension if not exists pg_trgm;
-create extension if not exists unaccent;
+-- cloud pattern: extensions live in the extensions schema, cascade pulls deps.
+-- (pg_trgm + unaccent power the fuzzy line matching; pgcrypto hashes the
+-- supplier-response chain and share tokens.)
+create extension if not exists pgcrypto with schema extensions cascade;
+create extension if not exists pg_trgm with schema extensions cascade;
+create extension if not exists unaccent with schema extensions cascade;
 
 create schema if not exists private;
+
+-- ---------------------------------------------------------------------------
+-- restaurants
+-- ---------------------------------------------------------------------------
+
+create table public.restaurants (
+  id uuid primary key default gen_random_uuid(),
+  -- Nullable: the seeded demo restaurant has no owner. Real restaurants always
+  -- have one (the sign-up bootstrap inserts it). The FK still protects real rows.
+  owner_id text default auth.uid() references auth."user"(id) on delete cascade,
+  name text not null,
+  timezone text not null default 'America/Chicago',
+  currency text not null default 'USD',
+  demo boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+alter table public.restaurants enable row level security;
+
+
+-- ---------------------------------------------------------------------------
+-- restaurant_members
+-- ---------------------------------------------------------------------------
+
+create table public.restaurant_members (
+  id uuid primary key default gen_random_uuid(),
+  restaurant_id uuid not null references public.restaurants(id) on delete cascade,
+  user_id text not null references auth."user"(id) on delete cascade,
+  role text not null default 'staff' check (role in ('owner', 'admin', 'staff')),
+  created_at timestamptz not null default now(),
+  unique (restaurant_id, user_id)
+);
+
+create index restaurant_members_restaurant_idx on public.restaurant_members (restaurant_id);
+create index restaurant_members_user_idx on public.restaurant_members (user_id);
 
 -- ---------------------------------------------------------------------------
 -- private helpers: SECURITY DEFINER, isolated in the private schema, empty
@@ -40,26 +78,20 @@ as $$
   )
 $$;
 
-revoke all on function private.my_restaurant_ids() from public, anon, authenticated;
-revoke all on function private.is_restaurant_admin(uuid) from public, anon, authenticated;
+-- Policies call these helpers, and policy expressions run with the caller's
+-- function-execute privileges: the roles whose policies use them MUST be able
+-- to execute them. Direct calls are harmless — a caller only ever learns
+-- their own memberships — but anon gets nothing because anon has no tenant tables.
+revoke all on function private.my_restaurant_ids() from public, anon;
+revoke all on function private.is_restaurant_admin(uuid) from public, anon;
+grant usage on schema private to authenticated;
+grant execute on function private.my_restaurant_ids() to authenticated;
+grant execute on function private.is_restaurant_admin(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------
--- restaurants
+-- policies + grants (functions must exist first: SQL-language helpers validate
+-- their table references at creation, and policies validate their functions)
 -- ---------------------------------------------------------------------------
-
-create table public.restaurants (
-  id uuid primary key default gen_random_uuid(),
-  -- Nullable: the seeded demo restaurant has no owner. Real restaurants always
-  -- have one (the sign-up bootstrap inserts it). The FK still protects real rows.
-  owner_id text default auth.uid() references auth."user"(id) on delete cascade,
-  name text not null,
-  timezone text not null default 'America/Chicago',
-  currency text not null default 'USD',
-  demo boolean not null default false,
-  created_at timestamptz not null default now()
-);
-
-alter table public.restaurants enable row level security;
 
 create policy restaurants_member_select on public.restaurants
   for select to authenticated
@@ -76,21 +108,7 @@ create policy restaurants_admin_update on public.restaurants
 
 grant select, insert, update on public.restaurants to authenticated;
 
--- ---------------------------------------------------------------------------
--- restaurant_members
--- ---------------------------------------------------------------------------
 
-create table public.restaurant_members (
-  id uuid primary key default gen_random_uuid(),
-  restaurant_id uuid not null references public.restaurants(id) on delete cascade,
-  user_id text not null references auth."user"(id) on delete cascade,
-  role text not null default 'staff' check (role in ('owner', 'admin', 'staff')),
-  created_at timestamptz not null default now(),
-  unique (restaurant_id, user_id)
-);
-
-create index restaurant_members_restaurant_idx on public.restaurant_members (restaurant_id);
-create index restaurant_members_user_idx on public.restaurant_members (user_id);
 
 alter table public.restaurant_members enable row level security;
 

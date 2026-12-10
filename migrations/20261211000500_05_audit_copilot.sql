@@ -106,10 +106,10 @@ create table public.demo_dataset (
 alter table public.demo_dataset enable row level security;
 
 create policy demo_dataset_anon_select on public.demo_dataset
-  for select to anon
+  for select to anon, authenticated
   using (true);
 
-grant select on public.demo_dataset to anon;
+grant select on public.demo_dataset to anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- match_lines: fuzzy-match a restaurant's invoice lines against its catalog
@@ -146,7 +146,7 @@ as $$
     select
       ci.id,
       ci.canonical_name,
-      public.similarity(public.unaccent(lower(l.raw_description)), ci.normalized_name) as similarity,
+      extensions.similarity(extensions.unaccent(lower(l.raw_description)), ci.normalized_name) as similarity,
       (
         select max(cp.unit_price)
         from public.catalog_prices cp

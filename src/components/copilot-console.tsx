@@ -43,7 +43,10 @@ const HONEST_PRESETS = [
 
 export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'authenticated' }) {
   const { messages, sendMessage, status } = useChat({
-    transport: new DefaultChatTransport({ api: '/api/copilot' }),
+    transport: new DefaultChatTransport({
+      api: '/api/copilot',
+      body: mode === 'anon' ? { mode: 'demo' } : {},
+    }),
   });
   const [input, setInput] = useState('');
   const [attackCount, setAttackCount] = useState<number>(0);
