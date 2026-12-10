@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "eval": "tsx scripts/eval.ts",
-    "test": "node scripts/tests/test-copilot.mjs",
+    "test": "tsx scripts/tests/test-copilot.mjs",
     "gen:seed": "node scripts/gen-demo-seed.mjs",
     "gen:invoices": "node scripts/gen-sample-invoices.mjs",
     "verify:rls": "tsx scripts/verify-rls.ts"
