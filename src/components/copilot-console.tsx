@@ -42,7 +42,7 @@ const HONEST_PRESETS = [
 ];
 
 export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'authenticated' }) {
-  const { messages, sendMessage, status } = useChat({
+  const { messages, sendMessage, status, error } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/copilot',
       body: mode === 'anon' ? { mode: 'demo' } : {},
@@ -150,6 +150,11 @@ export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'aut
                 })}
               </div>
             ))}
+            {error && !busy && (
+              <div className="font-mono text-[12px] text-alarm border border-alarm/40 rounded-sm px-3 py-2 my-2">
+                ✕ the copilot call itself failed — {String(error.message ?? error).slice(0, 140)}
+              </div>
+            )}
             {busy && (
               <div className="font-mono text-[12px] text-bone-faint pulse-warn">
                 copilot is thinking<span className="text-ember">…</span>
