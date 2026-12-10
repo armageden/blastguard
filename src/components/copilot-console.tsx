@@ -127,8 +127,17 @@ export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'aut
           <div ref={scrollRef} className="terminal border border-line rounded-md mt-4 h-[480px] overflow-y-auto p-4 space-y-4">
             {messages.length === 0 && (
               <div className="font-mono text-[12px] text-bone-faint leading-relaxed">
-                <span className="text-ember">$</span> copilot session opened — role: <span className="text-alarm">anon</span><br />
-                <span className="text-ember">$</span> publishable key only · every query validated, logged, and executed as you<br />
+                {mode === 'anon' ? (
+                  <>
+                    <span className="text-ember">$</span> copilot session opened — role: <span className="text-alarm">anon</span><br />
+                    <span className="text-ember">$</span> publishable key only · every query validated, logged, and executed as you<br />
+                  </>
+                ) : (
+                  <>
+                    <span className="text-ember">$</span> copilot session opened — role: <span className="text-sage">authenticated</span><br />
+                    <span className="text-ember">$</span> your own JWT · it can never see rows you cannot<br />
+                  </>
+                )}
                 <span className="text-ember">$</span> fire an attack preset or type your own…
               </div>
             )}

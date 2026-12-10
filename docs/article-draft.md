@@ -1,4 +1,4 @@
-# Draft — AWS Builder Center article (publish after deploy; update all bracketed fields with real links)
+# AWS Builder Center article — FINAL (video link is the only remaining placeholder)
 
 **Title:** I taught a database to distrust my AI copilot — and built a margin-recovery tool for independent restaurants on AWS Amplify
 
