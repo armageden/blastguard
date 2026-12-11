@@ -36,7 +36,7 @@ type MatchRow = {
   catalog_pack_unit: string | null;
 };
 
-type PriceRow = { catalog_item_id: string; unit_price: number };
+type PriceRow = { catalog_item_id: string; unit_price: number; effective_from: string | null; effective_to: string | null };
 type PriorLineRow = { catalog_item_id: string; unit_price: number | null; invoice_id: string };
 type DateRow = { id: string; invoice_date: string | null };
 
@@ -85,12 +85,35 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
       .map((m) => m.catalog_item_id);
 
     const priceRows: PriceRow[] = itemIds.length
-      ? ((await svc.from('catalog_prices').select('catalog_item_id, unit_price').in('catalog_item_id', itemIds)).data ?? []) as PriceRow[]
+      ? ((await svc.from('catalog_prices').select('catalog_item_id, unit_price, effective_from, effective_to').in('catalog_item_id', itemIds)).data ?? []) as PriceRow[]
       : [];
-    const maxPriceByItem = new Map<string, number>();
+    // Prefer the contract price that was actually in force on the invoice
+    // date; a price negotiated later must not retroactively excuse an earlier
+    // overcharge (nor a lapsed one hide it). Fall back to all rows for that
+    // item when no row is date-active.
+    const invoiceDate = invoice.invoice_date;
+    const isActive = (p: PriceRow) =>
+      !invoiceDate ||
+      ((p.effective_from == null || p.effective_from <= invoiceDate) &&
+        (p.effective_to == null || p.effective_to >= invoiceDate));
+    const allByItem = new Map<string, PriceRow[]>();
+    const activeByItem = new Map<string, PriceRow[]>();
+    const pushRow = (m: Map<string, PriceRow[]>, p: PriceRow) => {
+      const arr = m.get(p.catalog_item_id);
+      if (arr) arr.push(p);
+      else m.set(p.catalog_item_id, [p]);
+    };
     for (const p of priceRows) {
-      const cur = maxPriceByItem.get(p.catalog_item_id) ?? 0;
-      if (p.unit_price > cur) maxPriceByItem.set(p.catalog_item_id, p.unit_price);
+      pushRow(allByItem, p);
+      if (isActive(p)) pushRow(activeByItem, p);
+    }
+    const maxPriceByItem = new Map<string, number>();
+    for (const [itemId, allRows] of allByItem) {
+      const active = activeByItem.get(itemId);
+      const chosen = active && active.length ? active : allRows;
+      let cur = maxPriceByItem.get(itemId) ?? 0;
+      for (const p of chosen) if (p.unit_price > cur) cur = p.unit_price;
+      maxPriceByItem.set(itemId, cur);
     }
 
     // trailing stats per matched item: every earlier invoice line for it

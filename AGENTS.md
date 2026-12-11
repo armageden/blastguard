@@ -20,7 +20,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## BlastGuard project rules
 
-**Verification before any commit:** `npm test` (copilot sandbox, 29 cases must pass), `npm run eval` (must print `EVAL PASS`), `npx tsc --noEmit`, `npx next build`. After schema or doc changes: `python3 scripts/docs-check.py --strict`.
+**Verification before any commit:** `npm test` (copilot sandbox, 41+ cases must pass), `npm run eval` (must print `EVAL PASS`), `npx tsc --noEmit`, `npx next build`. After schema or doc changes: `python3 scripts/docs-check.py --strict`.
 
 **The security model is the product. Never violate these:**
 - Copilot SQL NEVER executes through `serviceClient()` — always the caller-scoped client (user JWT or anon key). `service_role` is for extraction orchestration, reconciliation, audit writes, and dispute assembly only.

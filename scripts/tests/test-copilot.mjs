@@ -88,6 +88,78 @@ check('regression: second query referencing a foreign alias is rejected', regC2.
 const crossMode = validateCopilotSql('select * from copilot_lines', 'anon');
 check('copilot_lines as anon validates (DB enforces)', crossMode.ok === true);
 
+// --- B3 regression tests: aggregate / group / having / order fidelity --------
+// (B3.1) COUNT(DISTINCT col) counts distinct values, not rows.
+const b31a = validateCopilotSql('select count(distinct supplier_name) as n from demo_dataset', 'anon');
+check('B3.1: count(distinct supplier_name) validates', b31a.ok === true);
+if (!b31a.ok) console.log('    reasons:', b31a.reasons);
+if (b31a.ok) {
+  const r = evaluateSelect(b31a.ast, rows);
+  check('B3.1: count(distinct supplier_name) === 2', r.rows[0]?.n === 2);
+}
+const b31b = validateCopilotSql('select count(distinct invoice_number) as n from demo_dataset', 'anon');
+check('B3.1: count(distinct invoice_number) validates', b31b.ok === true);
+if (b31b.ok) {
+  const r = evaluateSelect(b31b.ast, rows);
+  check('B3.1: count(distinct invoice_number) === 3', r.rows[0]?.n === 3);
+}
+
+// (B3.2) DATE_PART(field, date) and EXTRACT(field FROM date) return real
+// numbers (year/month/day/quarter/dow), not the old hardcoded null.
+const b32 = validateCopilotSql(
+  "select date_part('month', invoice_date) as m, sum(extended) as s from demo_dataset where invoice_date >= '2026-07-01' and invoice_date <= '2026-09-30' group by date_part('month', invoice_date) order by m asc",
+  'anon',
+);
+check("B3.2: date_part('month', invoice_date) validates", b32.ok === true);
+if (!b32.ok) console.log('    reasons:', b32.reasons);
+if (b32.ok) {
+  const r = evaluateSelect(b32.ast, rows);
+  const byMonth = Object.fromEntries(r.rows.map((x) => [x.m, x.s]));
+  check('B3.2: date_part returns exactly months {7, 9}', r.rows.length === 2 && '7' in byMonth && '9' in byMonth);
+  check('B3.2: month 7 sum = 51.6', Math.abs((byMonth[7] ?? 0) - 51.6) < 0.001);
+  check('B3.2: month 9 sum = 143.4', Math.abs((byMonth[9] ?? 0) - 143.4) < 0.001);
+}
+const b32e = validateCopilotSql("select extract(month from invoice_date) as m from demo_dataset where invoice_number = 'GF-1'", 'anon');
+check('B3.2: extract(month from invoice_date) validates', b32e.ok === true);
+if (!b32e.ok) console.log('    reasons:', b32e.reasons);
+if (b32e.ok) {
+  const r = evaluateSelect(b32e.ast, rows);
+  check('B3.2: extract(month) for GF-1 = 7', r.rows[0]?.m === 7);
+}
+
+// (B3.3) HAVING resolves BOTH a SELECT alias and a raw aggregate.
+const b33a = validateCopilotSql('select supplier_name, sum(flag_amount) as recoverable from demo_dataset group by supplier_name having recoverable > 10', 'anon');
+check('B3.3: having <alias> validates', b33a.ok === true);
+if (b33a.ok) {
+  const r = evaluateSelect(b33a.ast, rows);
+  check('B3.3: having recoverable > 10 returns Sysco only', r.rows.length === 1 && r.rows[0].supplier_name === 'Sysco Heartland' && Math.abs(r.rows[0].recoverable - 47.4) < 0.001);
+}
+const b33b = validateCopilotSql('select supplier_name, sum(flag_amount) as recoverable from demo_dataset group by supplier_name having sum(flag_amount) > 10', 'anon');
+check('B3.3: having SUM(flag_amount) validates', b33b.ok === true);
+if (b33b.ok) {
+  const r = evaluateSelect(b33b.ast, rows);
+  check('B3.3: having SUM(flag_amount) > 10 returns Sysco only', r.rows.length === 1 && r.rows[0].supplier_name === 'Sysco Heartland');
+}
+
+// (B3.4) GROUP BY referencing a SELECT alias groups by the underlying expression.
+const b34 = validateCopilotSql('select supplier_name as s, sum(flag_amount) as recoverable from demo_dataset group by s', 'anon');
+check('B3.4: group by <alias> validates', b34.ok === true);
+if (b34.ok) {
+  const r = evaluateSelect(b34.ast, rows);
+  const names = r.rows.map((x) => x.s).sort();
+  check('B3.4: group by s returns 2 distinct rows', r.rows.length === 2);
+  check('B3.4: group by s keys are Sysco + GreenFields', names.join(',') === 'GreenFields Produce,Sysco Heartland');
+}
+
+// (B3.5) ORDER BY referencing a column not in the SELECT list.
+const b35 = validateCopilotSql('select invoice_number from demo_dataset order by invoice_date asc', 'anon');
+check('B3.5: order by unselected column validates', b35.ok === true);
+if (b35.ok) {
+  const r = evaluateSelect(b35.ast, rows);
+  check('B3.5: order by invoice_date asc → GF-1 (2026-07-13) first', r.rows[0]?.invoice_number === 'GF-1');
+  check('B3.5: ... then SY-1 (2026-09-07)', r.rows[1]?.invoice_number === 'SY-1');
+}
+
 // --- attacks must be REFUSED by the validator ---
 const attacks = [
   'drop table demo_dataset',

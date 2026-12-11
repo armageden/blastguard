@@ -240,14 +240,33 @@ const positives = [
   },
 ];
 
+// B7: a CASE line whose pack size held but whose case price rose must still
+// fire price_vs_catalog, comparing the effective per-unit price to the
+// contract. 10 lb chicken case at $42.00/case = $4.20/lb vs $3.20/lb contract,
+// on 2 cases (20 lb) → (4.20 − 3.20) × 20 = $20.00 exactly. No shrinkflation
+// (pack stays 10 lb), so this is a pure case-unit price hike.
+const caseHike = detectFlags({
+  lines: [
+    { line_number: 0, raw_description: 'CHICKEN BRST BNLS 10# CASE', quantity: 2, unit: 'case', unit_price: 42.0, extended: 84, pack_size: 10, pack_unit: 'lb' },
+  ],
+  catalogByLine: new Map([
+    [0, { catalog_item_id: 'x', canonical_name: 'Chicken', agreed_unit_price: 3.2, pack_size: 10, pack_unit: 'lb', trailing_avg: 3.2, trailing_stddev: 0, trailing_count: 4 }],
+  ]),
+  invoiceTotal: 84,
+});
+positives.push({
+  name: 'case-unit price hike: $42/case (10 lb) vs $3.20/lb contract',
+  ok: caseHike.length === 1 && caseHike[0].flag_type === 'price_vs_catalog' && caseHike[0].amount === 20.0,
+});
+
 let positivesPass = 0;
 const posLines: string[] = [];
 for (const p of positives) {
   if (p.ok) {
     positivesPass++;
-    posLines.push(`✓ ${p.name} — 1 price_creep flag, $12.00 exactly`);
+    posLines.push(`✓ ${p.name} — fired as expected`);
   } else {
-    posLines.push(`✗ ${p.name} — got ${creep.length} flag(s): ${creep.map((f) => `${f.flag_type} $${f.amount.toFixed(2)}`).join(', ') || 'none'}`);
+    posLines.push(`✗ ${p.name} — did not fire as expected`);
   }
 }
 

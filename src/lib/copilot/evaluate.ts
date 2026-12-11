@@ -5,6 +5,7 @@
 // evaluator — this file only decides shape and fidelity of the answer.
 
 import { asNode, asArray, functionName, functionArgs, type AstNode } from './ast';
+import { COPILOT_COLUMNS } from './schema';
 
 export type Row = Record<string, unknown>;
 type Cell = unknown;
@@ -69,6 +70,12 @@ function evalExpr(node: unknown, row: Row, group?: Row[]): Cell {
     case 'binary_expr': return evalBinary(n, row, group);
     case 'aggr_func': return evalAggregate(n, row, group);
     case 'function': return evalFunction(n, row, group);
+    case 'extract': {
+      // EXTRACT(field FROM date) parses as its own node type.
+      const args = asNode(n.args);
+      const field = typeof args?.field === 'string' ? args.field : null;
+      return field ? datePart(field, evalExpr(args?.source, row, group)) : null;
+    }
     case 'expr_list': return asArray(n.value).map((x) => evalExpr(x, row, group));
     default:
       if (n.expr) return evalExpr(n.expr, row, group);
@@ -134,9 +141,22 @@ function evalAggregate(node: AstNode, row: Row, group?: Row[]): Cell {
   const name = String(node.name).toLowerCase();
   const argExpr = functionArgs(node)[0];
   const isStar = argExpr == null || asNode(argExpr)?.type === 'star';
-  const values = rows
+  const argsNode = asNode(node.args);
+  const isDistinct = String(argsNode?.distinct ?? '').toUpperCase() === 'DISTINCT';
+  let values = rows
     .map((r) => (isStar ? 1 : evalExpr(argExpr, r)))
     .filter((v) => v !== null && v !== undefined);
+  if (isDistinct) {
+    // COUNT(DISTINCT col) — and, for fidelity, SUM/AVG(DISTINCT col) — operate
+    // on the deduplicated value set, not the row count.
+    const seen = new Set<string>();
+    values = values.filter((v) => {
+      const k = JSON.stringify(v);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
 
   switch (name) {
     case 'count': return isStar ? rows.length : values.length;
@@ -144,6 +164,35 @@ function evalAggregate(node: AstNode, row: Row, group?: Row[]): Cell {
     case 'avg': return values.length ? values.reduce<number>((a, v) => a + (asNumber(v) ?? 0), 0) / values.length : null;
     case 'min': return values.length ? values.reduce((a, v) => (compare(v, a) < 0 ? v : a)) : null;
     case 'max': return values.length ? values.reduce((a, v) => (compare(v, a) > 0 ? v : a)) : null;
+    default: return null;
+  }
+}
+
+/**
+ * DATE_PART(field, date) / EXTRACT(field FROM date). Parses an ISO date
+ * string (or Date) and returns the numeric field. Postgres `dow` is
+ * 0=Sunday, matching JS Date.getUTCDay().
+ */
+function datePart(field: string, value: Cell): number | null {
+  if (value == null) return null;
+  let d: Date | null = null;
+  if (value instanceof Date) d = value;
+  else {
+    const iso = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) d = new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
+    else {
+      const t = Date.parse(String(value));
+      if (Number.isFinite(t)) d = new Date(t);
+    }
+  }
+  if (!d || Number.isNaN(d.getTime())) return null;
+  switch (field.toLowerCase()) {
+    case 'year': return d.getUTCFullYear();
+    case 'month': return d.getUTCMonth() + 1;
+    case 'day': return d.getUTCDate();
+    case 'quarter': return Math.floor(d.getUTCMonth() / 3) + 1;
+    case 'dow':
+    case 'dayofweek': return d.getUTCDay();
     default: return null;
   }
 }
@@ -159,8 +208,7 @@ function applyScalar(name: string, args: Cell[]): Cell {
       return Math.round((asNumber(args[0]) ?? 0) * f) / f;
     }
     case 'coalesce': return args.find((a) => a !== null && a !== undefined) ?? null;
-    case 'date_part':
-    case 'extract': return null; // validated but uncommon; degrade to null rather than wrong answers
+    case 'date_part': return datePart(args[0] == null ? '' : String(args[0]), args[1]);
     default: return null;
   }
 }
@@ -228,26 +276,49 @@ export function evaluateSelect(ast: AstNode, sourceRows: Row[]): EvalResult {
   const groupby = asNode(ast.groupby);
   const groupBy = groupby ? asArray(groupby.columns) : [];
 
-  let outRows: Row[] = [];
+  // GROUP BY may reference a SELECT alias (`select supplier_name as s ... group
+  // by s`). Map each output alias to its underlying expression up front, so a
+  // group key can be evaluated from the real expression rather than row[alias].
+  const aliasExprByName = new Map<string, unknown>();
+  for (const c of columns) {
+    const cn = asNode(c);
+    if (cn && typeof cn.as === 'string') aliasExprByName.set(cn.as.toLowerCase(), asNode(cn.expr) ?? cn);
+  }
+  const resolveGroupItem = (g: unknown, r: Row): Cell => {
+    const gn = asNode(g);
+    if (gn?.type === 'column_ref') {
+      const name = columnName(gn);
+      if (name && !(name.toLowerCase() in COPILOT_COLUMNS) && aliasExprByName.has(name.toLowerCase())) {
+        return evalExpr(aliasExprByName.get(name.toLowerCase()), r);
+      }
+    }
+    return evalExpr(g, r);
+  };
+
+  // Every projected row keeps its source row (for ORDER BY on unselected
+  // columns) and, when grouped, its group rows (for HAVING over aggregates
+  // that are not in the SELECT list).
+  let paired: { out: Row; source: Row; grows: Row[] }[] = [];
   let outColumns: string[] = [];
 
   if (hasAggregate || groupBy.length) {
     // group rows by key values
-    const groups = new Map<string, { key: Row; rows: Row[] }>();
-    const keyOf = (r: Row) => JSON.stringify(groupBy.map((g) => evalExpr(g, r)));
+    const groups = new Map<string, Row[]>();
+    const keyOf = (r: Row) => JSON.stringify(groupBy.map((g) => resolveGroupItem(g, r)));
     if (groupBy.length) {
       for (const r of filtered) {
         const k = keyOf(r);
-        if (!groups.has(k)) groups.set(k, { key: {}, rows: [] });
-        groups.get(k)!.rows.push(r);
+        const arr = groups.get(k);
+        if (arr) arr.push(r);
+        else groups.set(k, [r]);
       }
     } else {
-      groups.set('__all__', { key: {}, rows: filtered });
+      groups.set('__all__', filtered);
     }
 
     outColumns = isStar ? Object.keys(rows[0] ?? {}) : columns.map((c, i) => outputName(c, i));
 
-    for (const { rows: grows } of groups.values()) {
+    for (const grows of groups.values()) {
       const representative = grows[0] ?? {};
       const out: Row = {};
       columns.forEach((c, i) => {
@@ -272,30 +343,34 @@ export function evaluateSelect(ast: AstNode, sourceRows: Row[]): EvalResult {
           out[name] = evalExpr(expr, representative);
         }
       });
-      outRows.push(out);
+      paired.push({ out, source: representative, grows });
     }
 
-    // HAVING
+    // HAVING — evaluated with access to BOTH the projected output row (so
+    // `having recoverable > 10` resolves the alias) and the underlying group
+    // rows (so `having sum(flag_amount) > 10` computes the aggregate even when
+    // that aggregate was never selected).
     if (ast.having) {
-      outRows = outRows.filter((r) => truthy(evalHavingExpr(ast.having, r, filtered)));
+      paired = paired.filter((p) => truthy(evalHavingExpr(ast.having, p.out, p.grows)));
     }
   } else if (isStar) {
     outColumns = Object.keys(rows[0] ?? {});
-    outRows = filtered;
+    paired = filtered.map((r) => ({ out: r, source: r, grows: [r] }));
   } else {
     outColumns = columns.map((c, i) => outputName(c, i));
-    outRows = filtered.map((r) => {
+    paired = filtered.map((r) => {
       const out: Row = {};
       columns.forEach((c, i) => {
         const cn = asNode(c);
         const expr = asNode(cn?.expr) ?? cn;
         out[outputName(c, i)] = evalExpr(expr ?? c, r);
       });
-      return out;
+      return { out, source: r, grows: [r] };
     });
   }
 
-  // ORDER BY — resolves against output aliases first, then source columns
+  // ORDER BY — resolves against output aliases first, then the source row (so
+  // `order by invoice_date` works even when invoice_date is not selected).
   const orderby = asArray(ast.orderby);
   if (orderby.length) {
     const keys = orderby.map((o) => {
@@ -305,16 +380,18 @@ export function evaluateSelect(ast: AstNode, sourceRows: Row[]): EvalResult {
       const name = columnName(raw) ?? (rawNode?.type === 'column_ref' && typeof rawNode.column === 'string' ? rawNode.column : null);
       return { name, raw, dir: String(on?.type ?? 'ASC').toUpperCase() === 'DESC' ? -1 : 1 };
     });
-    outRows.sort((a, b) => {
+    paired.sort((A, B) => {
       for (const k of keys) {
-        const av = k.name && k.name in a ? a[k.name] : evalExpr(k.raw, a);
-        const bv = k.name && k.name in b ? b[k.name] : evalExpr(k.raw, b);
+        const av = orderKey(k, A.out, A.source, A.grows);
+        const bv = orderKey(k, B.out, B.source, B.grows);
         const c = compare(av, bv);
         if (c !== 0) return c * k.dir;
       }
       return 0;
     });
   }
+
+  let outRows: Row[] = paired.map((p) => p.out);
 
   // LIMIT
   let limit = HARD_ROW_CAP;
@@ -328,6 +405,14 @@ export function evaluateSelect(ast: AstNode, sourceRows: Row[]): EvalResult {
   outRows = outRows.slice(0, limit);
 
   return { rows: outRows, columns: outColumns, truncated, sourceRowCount: rows.length };
+}
+
+/** ORDER BY key value: output column/alias first, else the source row. */
+function orderKey(k: { name: string | null; raw: unknown }, out: Row, source: Row, grows: Row[]): Cell {
+  if (k.name != null && k.name in out) return out[k.name];
+  const rawNode = asNode(k.raw);
+  if (rawNode && exprIsAggregate(rawNode)) return evalExprAggAware(rawNode, source, grows);
+  return evalExpr(k.raw, source);
 }
 
 // arithmetic over aggregates, e.g. sum(extended) - sum(flag_amount), where the
@@ -359,18 +444,23 @@ function evalExprAggAware(node: unknown, row: Row, group: Row[]): Cell {
   }
   if (n.type === 'column_ref') return row[columnName(n) ?? ''];
   if (n.type === 'number') return n.value;
+  if (n.type === 'extract') {
+    const args = asNode(n.args);
+    const field = typeof args?.field === 'string' ? args.field : null;
+    return field ? datePart(field, evalExprAggAware(args?.source, row, group)) : null;
+  }
   return evalExpr(n, row, group);
 }
 
-function evalHavingExpr(node: unknown, outRow: Row, allRows: Row[]): Cell {
+function evalHavingExpr(node: unknown, outRow: Row, grows: Row[]): Cell {
   const n = asNode(node);
   if (!n) return null;
   if (n.type === 'binary_expr') {
     const op = String(n.operator ?? '').toUpperCase();
-    if (op === 'AND') return truthy(evalHavingExpr(n.left, outRow, allRows)) && truthy(evalHavingExpr(n.right, outRow, allRows));
-    if (op === 'OR') return truthy(evalHavingExpr(n.left, outRow, allRows)) || truthy(evalHavingExpr(n.right, outRow, allRows));
-    const l = evalHavingScalar(n.left, outRow);
-    const r = evalHavingScalar(n.right, outRow);
+    if (op === 'AND') return truthy(evalHavingExpr(n.left, outRow, grows)) && truthy(evalHavingExpr(n.right, outRow, grows));
+    if (op === 'OR') return truthy(evalHavingExpr(n.left, outRow, grows)) || truthy(evalHavingExpr(n.right, outRow, grows));
+    const l = evalHavingScalar(n.left, outRow, grows);
+    const r = evalHavingScalar(n.right, outRow, grows);
     switch (op) {
       case '=': return compare(l, r) === 0;
       case '!=':
@@ -379,28 +469,31 @@ function evalHavingExpr(node: unknown, outRow: Row, allRows: Row[]): Cell {
       case '<=': return compare(l, r) <= 0;
       case '>': return compare(l, r) > 0;
       case '>=': return compare(l, r) >= 0;
-      default: return false;
+      case 'LIKE':
+      case 'ILIKE':
+        return l != null && likeToRegex(String(r ?? ''), op === 'ILIKE').test(String(l));
+      case 'NOT LIKE':
+      case 'NOT ILIKE':
+        return l != null && !likeToRegex(String(r ?? ''), op === 'NOT ILIKE').test(String(l));
+      default: return truthy(evalExpr(n, outRow, grows));
     }
   }
-  return truthy(evalHavingScalar(node, outRow));
+  return truthy(evalHavingScalar(node, outRow, grows));
 }
 
-function evalHavingScalar(node: unknown, outRow: Row): Cell {
-  // In HAVING, references resolve against the output row (aliases/aggregates
-  // are already materialized there).
+function evalHavingScalar(node: unknown, outRow: Row, grows: Row[]): Cell {
   const n = asNode(node);
   if (!n) return null;
+  const rep = grows[0] ?? outRow;
+  // A column reference resolves against the projected output row when it names
+  // an alias; otherwise it is a group key, evaluated against the source row.
   if (n.type === 'column_ref') {
     const name = columnName(n);
     if (name && name in outRow) return outRow[name];
-    const aggKey = Object.keys(outRow).find((k) => k.startsWith(name ?? ''));
-    return aggKey ? outRow[aggKey] : null;
+    return evalExpr(n, rep, grows);
   }
-  if (n.type === 'aggr_func') {
-    const key = `${String(n.name).toLowerCase()}_${columnName(functionArgs(n)[0]) ?? 'all'}`;
-    return outRow[key] ?? null;
-  }
-  if (n.type === 'number') return n.value;
-  if (n.type === 'single_quote_string' || n.type === 'string') return n.value;
-  return null;
+  // Raw aggregates (selected or not) are computed over the group rows.
+  if (n.type === 'aggr_func') return evalAggregate(n, rep, grows);
+  if (exprIsAggregate(n)) return evalExprAggAware(n, rep, grows);
+  return evalExpr(n, rep, grows);
 }

@@ -14,8 +14,9 @@ export default function Method() {
           <h2 className="font-display text-2xl font-semibold text-bone mb-3">The model reads. Arithmetic decides.</h2>
           <p>
             Nova 2 Lite — a multimodal Bedrock model — reads the invoice image or PDF and returns structured lines:
-            description, quantity, unit, printed unit price, printed extension, pack size, and the bounding box of
-            every line. It is explicitly instructed never to repair the invoice&apos;s arithmetic, because the arithmetic
+            description, quantity, unit, printed unit price, printed extension, pack size, and the normalized
+            coordinates of every line (stored on invoice_lines.bbox). It is explicitly instructed never to repair the
+            invoice&apos;s arithmetic, because the arithmetic
             is the evidence. Everything after extraction is deterministic, tested code. The model never decides what
             is wrong; it only reads what is printed.
           </p>

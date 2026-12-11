@@ -3,8 +3,10 @@ import { z } from 'zod';
 
 /**
  * What extraction must produce. bounding boxes are normalized 0..1 in the
- * page they appear on; they are evidence pointers, not decoration — the
- * invoice viewer and the dispute packet both key off them.
+ * page they appear on; they are stored on `invoice_lines.bbox` alongside each
+ * extracted line. The invoice viewer renders a structured line-by-line paper
+ * facsimile with clickable flag evidence — it does not paint a bounding-box
+ * overlay onto the original PDF.
  */
 export const extractionSchema = z.object({
   supplier_name: z.string().nullable(),

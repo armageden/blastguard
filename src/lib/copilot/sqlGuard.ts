@@ -101,6 +101,12 @@ function checkExpression(node: unknown, reasons: string[], aliasNames: Set<strin
       checkExpression(n.value, reasons, aliasNames, depth + 1);
       return;
     }
+    case 'extract': {
+      // EXTRACT(field FROM date) parses as its own node type; the field is a
+      // parser keyword, so only the source expression needs checking.
+      checkExpression(asNode(n.args)?.source, reasons, aliasNames, depth + 1);
+      return;
+    }
     case 'in_expr':
     case 'like_expr': {
       checkExpression(n.left ?? n.expr, reasons, aliasNames, depth + 1);

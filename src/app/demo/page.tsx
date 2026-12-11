@@ -90,8 +90,8 @@ export default function DemoDashboard() {
 
       <div className="grid lg:grid-cols-[1.5fr_1fr] gap-6 mt-6">
         {/* the creep chart */}
-        <Card className="p-5">
-          <div className="flex items-baseline justify-between mb-4">
+        <Card className="p-5 min-w-0">
+          <div className="flex items-baseline justify-between gap-2 flex-wrap mb-4">
             <SectionLabel>Chicken breast — what you actually paid vs the contract</SectionLabel>
             <span className="font-mono text-[10px] text-bone-faint">$/LB · CONTRACT $3.20</span>
           </div>
@@ -103,7 +103,7 @@ export default function DemoDashboard() {
         </Card>
 
         {/* biggest recoveries */}
-        <Card className="p-5">
+        <Card className="p-5 min-w-0">
           <SectionLabel>Largest recoveries</SectionLabel>
           <div className="space-y-3">
             {(dash.top_flags ?? []).map((f) => (

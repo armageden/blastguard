@@ -79,9 +79,9 @@ export async function executeCopilotSql(args: {
   let rows: Row[] = [];
   try {
     // The entire table/view, as the caller. RLS is what makes this safe;
-    // the WHERE/GROUP BY/etc. are applied in memory below. demo_dataset is
-    // small by design; copilot_lines is capped the same way PostgREST caps
-    // every read.
+    // the WHERE/GROUP BY/etc. are applied in memory below. The fetch is capped
+    // at PostgREST's 1,000-row limit — a documented ceiling, not a claim of
+    // unbounded scale. Rows beyond it are simply not returned.
     const { data, error } = await client.from(table).select('*').limit(1000);
     if (error) {
       await recordOutcome(attemptId, restaurantId, {
