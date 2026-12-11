@@ -29,6 +29,27 @@ Each leak is small. Stacked across a year they are the margin. In BlastGuard's d
 4. **Evidence-backed disputes** — flags bundle into disputes with exact dollar claims, a printed-evidence trail, and a **zero-trust supplier portal**: a bare-token link that opens without any login and can read exactly one dispute through a fixed-shape SQL window. Supplier responses are hash-chained — neither side can rewrite the thread.
 5. **The copilot** — a natural-language interface over the reconciliation data. Its generated SQL is parser-validated to a single read-only SELECT over one flat table, logged to `attack_attempts` by `service_role` **before** execution (then updated in place with the outcome), fetched via PostgREST with the caller's own credentials — a signed-in user's JWT, or the anon publishable key in demo mode — under Postgres RLS, and evaluated in memory over only the RLS-returned rows. It is the technical heart of the project, and it is deliberately hostile-testable in public.
 
+## Commercial Potential & Unit Economics
+
+- **The buyer:** 500,000+ independent US restaurants spending **$250k–$400k/yr** on food suppliers — too small for $350–$600/mo enterprise restaurant ERPs, and bleeding **3–5% ($9,000–$15,000/yr)** to unchecked price creep, shrinkflation, duplicates, and line-extension math errors.
+- **AI COGS:** a typical restaurant uploads ~40 supplier invoices/month; at ~**$0.002–$0.005** per Nova 2 Lite multimodal call (**5.3 s** observed live, end-to-end on production), marginal AI cost is **~$0.20 per restaurant per month**.
+- **Pricing & margin:** at **$79–$99/month per location**, BlastGuard clears **>98% gross margin** and pays for itself on the first caught overcharge.
+- **Built-in distribution & the full loop:** every zero-login supplier portal link puts BlastGuard in front of distributors and accounting teams with no onboarding friction, and the authenticated `/app` workspace already ships the complete commercial loop — contract catalog, live PDF/image upload, inspectable `match_score` on every line, one-click dispute & share link, a hash-chained thread, and the RLS-sandboxed copilot.
+
+## Screenshots (live production)
+
+**Demo dashboard** — `$261.27` recoverable across 11 flags, with the chicken price-creep chart:
+
+![BlastGuard demo dashboard showing $261.27 recoverable across 11 flags](docs/screenshots/dashboard.png)
+
+**Invoice evidence** — `SY-11402`, a printed line matched at **91%**, and the `$53.80` recoverable rail:
+
+![Invoice SY-11402 with matched lines and a $53.80 evidence rail](docs/screenshots/invoice-evidence.png)
+
+**Copilot attack sandbox** — the public validator → Postgres RLS → audit-ledger defense, firing live:
+
+![The copilot attack sandbox at /demo/copilot](docs/screenshots/copilot-sandbox.png)
+
 ## The copilot the database sandboxes
 
 Most AI copilots sit in front of a database with a service credential and a system prompt that says "please don't look at other tenants." **The prompt is not a wall.** BlastGuard inverts the architecture:
