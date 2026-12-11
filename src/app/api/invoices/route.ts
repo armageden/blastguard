@@ -2,6 +2,10 @@ import { resolveActor, userClient, serviceClient } from '@/lib/server/amplify';
 import { firstRestaurantFor, demoRestaurantId } from '@/lib/server/tenancy';
 import { processInvoice } from '@/lib/ingest/pipeline';
 import { audit } from '@/lib/server/audit';
+import { clientIp, rateLimit } from '@/lib/server/rateLimit';
+
+const ANON_UPLOADS_PER_IP = 5; // / 10 minutes
+const ANON_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Register an invoice whose bytes are already in S3 (presigned upload) and run
@@ -32,6 +36,13 @@ export async function POST(request: Request) {
     uploadedBy = actor.userId;
     client = userClient(actor.jwt);
   } else {
+    const rl = rateLimit(`upload:${clientIp(request)}`, ANON_UPLOADS_PER_IP, ANON_WINDOW_MS);
+    if (!rl.ok) {
+      return Response.json(
+        { error: 'too many uploads — try again later' },
+        { status: 429, headers: { 'retry-after': String(Math.ceil(rl.retryAfterMs / 1000)) } },
+      );
+    }
     restaurantId = await demoRestaurantId();
     isDemoUpload = true;
     client = serviceClient(); // anon can't insert into tenant tables — the service writes the demo row
@@ -41,6 +52,18 @@ export async function POST(request: Request) {
   // could register another tenant's object key
   if (!key.startsWith(`invoices/${restaurantId}/`)) {
     return Response.json({ error: 'storage key does not belong to this restaurant' }, { status: 403 });
+  }
+
+  // one S3 object registers exactly once: replaying the same key would re-run
+  // extraction (and spend Bedrock budget) against the same bytes every time.
+  const { data: existing } = await client
+    .from('invoices')
+    .select('id')
+    .eq('restaurant_id', restaurantId)
+    .eq('file_key', key)
+    .limit(1);
+  if (existing && existing.length) {
+    return Response.json({ error: 'this upload has already been registered' }, { status: 409 });
   }
 
   const { data: invoice, error } = await client

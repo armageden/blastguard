@@ -15,8 +15,13 @@ type Dashboard = {
     catalog_items: number; attack_attempts: number; dataset_rows: number;
   };
   by_type?: Record<string, number>;
-  top_flags?: any[];
+  top_flags?: TopFlag[];
   monthly_spend?: { month: string; spend: number }[];
+};
+
+type TopFlag = {
+  id: string; flag_type: string; amount: number; severity: string; invoice_id: string;
+  invoice_number: string | null; supplier_name: string | null; summary: string; status: string;
 };
 
 type InvoiceRow = {
@@ -258,7 +263,8 @@ function LiveAuditCard() {
       }).then((r) => r.json());
       if (presign.error) throw new Error(presign.error);
 
-      await fetch(presign.url, { method: 'PUT', body: file, headers: { 'content-type': file.type } });
+      const putRes = await fetch(presign.url, { method: 'PUT', body: file, headers: { 'content-type': file.type } });
+      if (!putRes.ok) throw new Error(`S3 upload failed (${putRes.status})`);
       setMessage('Nova 2 Lite is reading the invoice…');
       const result = await fetch('/api/invoices', {
         method: 'POST',
@@ -269,9 +275,9 @@ function LiveAuditCard() {
       setInvoiceId(result.invoiceId);
       setState('done');
       setMessage(`found ${result.flags} flag${result.flags === 1 ? '' : 's'} — ${fmtMoney(result.recoverable)} recoverable`);
-    } catch (err: any) {
+    } catch (err) {
       setState('error');
-      setMessage(String(err?.message ?? err));
+      setMessage(String((err as Error)?.message ?? err));
     }
   }
 

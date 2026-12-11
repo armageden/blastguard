@@ -211,7 +211,7 @@ push(`insert into public.disputes (id, restaurant_id, supplier_id, title, status
 push(`('${d2}', '${DEMO_RESTAURANT_ID}', '${supplierIds.sysco}', 'Duplicate billing of invoice SY-11550', 'sent', ${money(dupFlag.amount)}, 'Invoice SY-11550 was billed twice — once on Oct 12 and again on Oct 19 with identical lines and totals. We are withholding the duplicate payment pending credit memo.', '2026-11-02T09:31:00Z');`);
 push(`update public.flags set dispute_id = '${d2}', status = 'disputed' where id = '${flagIds['sy11551:duplicate_invoice:null']}';`);
 push(`insert into public.share_links (token, dispute_id, restaurant_id, expires_at, created_at) values`);
-push(`('${d2Token}', '${d2}', '${DEMO_RESTAURANT_ID}', now() + interval '14 days', '2026-11-02T09:31:00Z');`);
+push(`('${d2Token}', '${d2}', '${DEMO_RESTAURANT_ID}', '2027-03-31T23:59:59Z', '2026-11-02T09:31:00Z');`);
 push(``);
 
 // D3: the math error — acknowledged, hash-chained supplier response.
@@ -222,7 +222,7 @@ push(`insert into public.disputes (id, restaurant_id, supplier_id, title, status
 push(`('${d3}', '${DEMO_RESTAURANT_ID}', '${supplierIds.sysco}', 'Arithmetic error on invoice SY-11402', 'acknowledged', ${money(mathFlag.amount)}, 'Line 2 prints $34.90 for 30 rolls at $0.95 — the correct extension is $28.50.', '2026-11-05T16:44:00Z');`);
 push(`update public.flags set dispute_id = '${d3}', status = 'disputed' where id = '${flagIds['sy11402:math_error:1']}';`);
 push(`insert into public.share_links (token, dispute_id, restaurant_id, expires_at, created_at) values`);
-push(`('${d3Token}', '${d3}', '${DEMO_RESTAURANT_ID}', now() + interval '14 days', '2026-11-05T16:44:00Z');`);
+push(`('${d3Token}', '${d3}', '${DEMO_RESTAURANT_ID}', '2027-03-31T23:59:59Z', '2026-11-05T16:44:00Z');`);
 push(`insert into public.dispute_responses (dispute_id, restaurant_id, actor, body, response_hash, created_at) values`);
 push(`('${d1}', '${DEMO_RESTAURANT_ID}', 'supplier', 'You are right. Our pricing file was not updated when the contract renewed in June. Credit memo CM-8814 for $${money(d1Total)} issued against your December statement.', '8f3a91c2d4e5f60718293a4b5c6d7e8f', '2026-10-24T11:20:00Z');`);
 push(`insert into public.dispute_responses (dispute_id, restaurant_id, actor, body, response_hash, created_at) values`);
@@ -240,6 +240,26 @@ push(`left join public.suppliers s on s.id = i.supplier_id`);
 push(`left join public.catalog_items ci on ci.id = l.catalog_item_id`);
 push(`left join public.flags f on f.invoice_line_id = l.id`);
 push(`where l.restaurant_id = '${DEMO_RESTAURANT_ID}';`);
+push(``);
+
+// invoice-level flags have no invoice_line_id, so the line-level select above
+// cannot see them (e.g. the $82.98 duplicate); flatten them too, guarded by
+// NOT EXISTS so the seed stays clean across regens.
+push(`insert into public.demo_dataset (restaurant_name, supplier_name, invoice_number, invoice_date, line_number, raw_description, canonical_name, quantity, unit, unit_price, extended, pack_size, pack_unit, flag_type, flag_amount)`);
+push(`select`);
+push(`  '${esc(DEMO_RESTAURANT_NAME)}', s.name, i.invoice_number, i.invoice_date, 0,`);
+push(`  coalesce(f.evidence->>'summary', 'Invoice-level flag: ' || coalesce(i.invoice_number, '')),`);
+push(`  null::text, 1::numeric, 'invoice'::text, i.total, i.total, null::numeric, null::text, f.flag_type, f.amount`);
+push(`from public.flags f`);
+push(`join public.invoices i on i.id = f.invoice_id`);
+push(`left join public.suppliers s on s.id = i.supplier_id`);
+push(`where i.restaurant_id = '${DEMO_RESTAURANT_ID}'`);
+push(`  and f.restaurant_id = '${DEMO_RESTAURANT_ID}'`);
+push(`  and f.invoice_line_id is null`);
+push(`  and not exists (`);
+push(`    select 1 from public.demo_dataset dd`);
+push(`    where dd.invoice_number = i.invoice_number and dd.line_number = 0 and dd.flag_type = f.flag_type`);
+push(`  );`);
 push(``);
 
 // ---- audit trail for the demo ----------------------------------------------

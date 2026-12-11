@@ -35,7 +35,7 @@ export default function Method() {
               <h3 className="text-bone font-semibold">2. Statistical price creep</h3>
               <p>
                 When no contract price exists, the engine computes the trailing average and standard deviation of what
-                you actually paid for the item on earlier invoices — in SQL window functions, inside Postgres. A price
+                you actually paid for the item across earlier invoices. A price
                 more than 4% above the trailing average and at least 2σ out — or any jump from a price that had never
                 moved — is creep. The 4% floor exists because false positives burn supplier trust.
               </p>
@@ -58,8 +58,9 @@ export default function Method() {
             <div>
               <h3 className="text-bone font-semibold">5. Arithmetic errors</h3>
               <p>
-                The printed extension disagrees with quantity × unit price, or the printed subtotal disagrees with the
-                sum of correct extensions. Suppliers make honest mistakes. They are rarely in your favor.
+                Each line&apos;s printed extension is checked against quantity × unit price, and any discrepancy of
+                $0.02 or more is flagged. The invoice facsimile highlights the corrected subtotal alongside the printed
+                one. Suppliers make honest mistakes. They are rarely in your favor.
               </p>
             </div>
           </div>

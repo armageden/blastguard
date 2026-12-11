@@ -12,6 +12,9 @@ import { invoices, catalog, expectations, TAX_RATE } from '../eval/demo-dataset.
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+type Expectation = { type: string; line: number | null; amount: number | null };
+type LineOpts = { packSize?: number; packUnit?: string };
+
 // ---- rebuild the world the reconciler would see -----------------------------
 // Process invoices in chronological order; for each line, trailing stats come
 // from prior invoice lines on the same catalog item — exactly what reconcile.ts
@@ -52,7 +55,7 @@ for (const inv of sorted) {
     unit_price: price as number,
     extended: printedExt != null ? (printedExt as number) : r2((qty as number) * (price as number)),
     ...((): { pack_size?: number; pack_unit?: string } => {
-      const opts = (inv.lines[i] as any[])[6];
+      const opts = (inv.lines[i] as unknown[])[6] as LineOpts | undefined;
       return opts ? { pack_size: opts.packSize, pack_unit: opts.packUnit } : {};
     })(),
   }));
@@ -78,7 +81,6 @@ for (const inv of sorted) {
   });
 
   const { total } = invoiceTotals(inv);
-  const dup = inv.duplicateOf ? seenInvoiceKeys.get(`${inv.supplier}:${inv.number}`) : undefined;
   // NOTE: a genuine duplicate check is supplier+number in history, independent
   // of the dataset's duplicateOf marker — compute it honestly:
   const dupKey = `${inv.supplier}:${inv.number}`;
@@ -97,10 +99,13 @@ for (const inv of sorted) {
 
   outcomes.push({
     invoice: inv.key,
-    expected: ((expectations as Record<string, any[]>)[inv.key] ?? []).map((e) => ({
+    expected: ((expectations as Record<string, Expectation[]>)[inv.key] ?? []).map((e) => ({
       type: e.type,
       line: e.line,
-      amount: e.amount,
+      // A duplicate_invoice expectation carries amount: null in the dataset;
+      // resolve it from the invoice's own computed total so the dollar check
+      // is exact ($82.98) rather than skipped.
+      amount: e.amount ?? (e.type === 'duplicate_invoice' ? total : null),
     })),
     detected,
   });
@@ -124,7 +129,7 @@ for (const inv of sorted) {
 let tp = 0;
 let fp = 0;
 let fn = 0;
-let dollarErrors: string[] = [];
+const dollarErrors: string[] = [];
 const linesOut: string[] = [];
 
 for (const o of outcomes) {
@@ -146,7 +151,7 @@ for (const o of outcomes) {
   fn += invFn;
 
   const expAmount = r2(exp.reduce((a, e) => a + (e.amount ?? 0), 0));
-  const detAmount = r2(det.filter((d) => d.type !== 'duplicate_invoice').reduce((a, d) => a + d.amount, 0));
+  const detAmount = r2(det.reduce((a, d) => a + d.amount, 0));
   const expHasNullAmount = exp.some((e) => e.amount == null);
   const amountOk = expHasNullAmount ? true : Math.abs(expAmount - detAmount) < 0.005;
 
@@ -215,6 +220,37 @@ for (const n of negatives) {
   }
 }
 
+// ---- detector positives (must fire) -----------------------------------------
+// Explicit proof for the 5th detector: with no contract price to lean on, a
+// price that jumps 12% and sits six standard deviations above the trailing
+// average must produce exactly one price_creep flag, for (11.20 − 10.00) × 10.
+const creep = detectFlags({
+  lines: [
+    { line_number: 0, raw_description: 'MYSTERY ITEM', quantity: 10, unit: 'lb', unit_price: 11.2, extended: 112 },
+  ],
+  catalogByLine: new Map([
+    [0, { catalog_item_id: 'y', canonical_name: 'Mystery', agreed_unit_price: null, pack_size: null, pack_unit: null, trailing_avg: 10.0, trailing_stddev: 0.2, trailing_count: 5 }],
+  ]),
+  invoiceTotal: 112,
+});
+const positives = [
+  {
+    name: 'price_creep: 12% jump, z=6, no contract price',
+    ok: creep.length === 1 && creep[0].flag_type === 'price_creep' && creep[0].amount === 12.0,
+  },
+];
+
+let positivesPass = 0;
+const posLines: string[] = [];
+for (const p of positives) {
+  if (p.ok) {
+    positivesPass++;
+    posLines.push(`✓ ${p.name} — 1 price_creep flag, $12.00 exactly`);
+  } else {
+    posLines.push(`✗ ${p.name} — got ${creep.length} flag(s): ${creep.map((f) => `${f.flag_type} $${f.amount.toFixed(2)}`).join(', ') || 'none'}`);
+  }
+}
+
 // ---- report ------------------------------------------------------------------
 const precision = tp + fp > 0 ? tp / (tp + fp) : 1;
 const recall = tp + fn > 0 ? tp / (tp + fn) : 1;
@@ -225,13 +261,16 @@ console.log('\n══ BlastGuard eval — detection core, exact arithmetic ═�
 console.log(linesOut.join('\n'));
 console.log('\n── tricky negatives (must stay silent) ──\n');
 console.log(negLines.join('\n'));
+console.log('\n── detector positives (must fire) ──\n');
+console.log(posLines.join('\n'));
 console.log('\n── scorecard ──\n');
 console.log(`flags in corpus : ${totalExpected} planted across ${outcomes.length} invoices`);
 console.log(`precision       : ${(precision * 100).toFixed(1)}%  (${tp} true / ${fp} false positives)`);
 console.log(`recall          : ${(recall * 100).toFixed(1)}%  (${fn} missed)`);
 console.log(`dollar accuracy : ${dollarsExact ? 'EXACT — every flag to the cent' : `OFF on ${dollarErrors.join(', ')}`}`);
 console.log(`tricky negatives: ${negativesPass}/${negatives.length} silent`);
+console.log(`detector positives: ${positivesPass}/${positives.length} fired`);
 
-const pass = precision === 1 && recall === 1 && dollarsExact && negativesPass === negatives.length;
+const pass = precision === 1 && recall === 1 && dollarsExact && negativesPass === negatives.length && positivesPass === positives.length;
 console.log(`\n${pass ? '✓ EVAL PASS — detection is exact on the planted corpus' : '✗ EVAL FAIL'}\n`);
 process.exit(pass ? 0 : 1);

@@ -16,7 +16,9 @@ export type CostCheck = { ok: true } | { ok: false; reason: string; used: number
 /**
  * Check and atomically consume one unit of a meter for a restaurant today.
  * Service-role only — cost_usage has no user-facing grants, so neither the
- * copilot nor a hostile user can reset their own meter.
+ * copilot nor a hostile user can reset their own meter. The read-and-write
+ * happens inside Postgres (consume_budget), so concurrent callers can never
+ * both pass the ceiling check on the same final unit.
  */
 export async function consumeBudget(
   restaurantId: string,
@@ -24,45 +26,64 @@ export async function consumeBudget(
   units = 1,
 ): Promise<CostCheck> {
   const ceiling = CEILINGS[meter];
-  const today = new Date().toISOString().slice(0, 10);
-  const svc = serviceClient();
 
-  const { data: existing, error: readError } = await svc
+  const { data, error } = await serviceClient().rpc('consume_budget', {
+    p_restaurant: restaurantId,
+    p_meter: meter,
+    p_units: units,
+    p_ceiling: ceiling.units,
+    p_cents_per_unit: ceiling.centsPerUnit,
+  });
+
+  if (error) {
+    // Fail closed on the paid meter, but never take the whole app down over
+    // the metering table itself.
+    return { ok: false, reason: `metering unavailable (${error.code})`, used: 0, ceiling: ceiling.units };
+  }
+
+  const result = (data ?? {}) as { ok?: boolean; used?: number };
+  if (!result.ok) {
+    return {
+      ok: false,
+      reason: `daily ceiling of ${ceiling.units} ${ceiling.label} reached`,
+      used: result.used ?? 0,
+      ceiling: ceiling.units,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Read-only budget probe for pre-checking a request BEFORE any paid work:
+ * reports whether the meter still has headroom without consuming a unit.
+ */
+export async function checkBudgetAvailable(
+  restaurantId: string,
+  meter: keyof typeof CEILINGS,
+): Promise<CostCheck> {
+  const ceiling = CEILINGS[meter];
+  const today = new Date().toISOString().slice(0, 10);
+
+  const { data, error } = await serviceClient()
     .from('cost_usage')
-    .select('id, units')
+    .select('units')
     .eq('restaurant_id', restaurantId)
     .eq('usage_date', today)
     .eq('meter', meter)
     .maybeSingle();
 
-  if (readError) {
-    // Fail closed on the paid meter, but never take the whole app down over
-    // the metering table itself.
-    return { ok: false, reason: `metering unavailable (${readError.code})`, used: 0, ceiling: ceiling.units };
+  if (error) {
+    return { ok: false, reason: `metering unavailable (${error.code})`, used: 0, ceiling: ceiling.units };
   }
 
-  const used = existing?.units ?? 0;
-  if (used + units > ceiling.units) {
-    return { ok: false, reason: `daily ceiling of ${ceiling.units} ${ceiling.label} reached`, used, ceiling: ceiling.units };
-  }
-
-  if (existing) {
-    await svc
-      .from('cost_usage')
-      .update({
-        units: used + units,
-        cost_cents: r2((used + units) * ceiling.centsPerUnit),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', existing.id);
-  } else {
-    await svc.from('cost_usage').insert({
-      restaurant_id: restaurantId,
-      usage_date: today,
-      meter,
-      units,
-      cost_cents: r2(units * ceiling.centsPerUnit),
-    });
+  const used = (data as { units?: number } | null)?.units ?? 0;
+  if (used >= ceiling.units) {
+    return {
+      ok: false,
+      reason: `daily ceiling of ${ceiling.units} ${ceiling.label} reached`,
+      used,
+      ceiling: ceiling.units,
+    };
   }
   return { ok: true };
 }
@@ -77,4 +98,3 @@ export async function usageToday(restaurantId: string) {
   return data ?? [];
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;

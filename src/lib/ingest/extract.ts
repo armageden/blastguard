@@ -18,8 +18,8 @@ export async function extractInvoice(args: {
 
   const contentPart =
     mime === 'application/pdf'
-      ? { type: 'file' as const, data: bytes, mediaType: 'application/pdf' }
-      : { type: 'image' as const, image: bytes };
+      ? ({ type: 'file', data: bytes, mediaType: 'application/pdf' } as const)
+      : ({ type: 'image', image: bytes } as const);
 
   const { object } = await generateObject({
     model: novaLite(),
@@ -27,10 +27,7 @@ export async function extractInvoice(args: {
     messages: [
       {
         role: 'user',
-        content: [
-          { type: 'text', text: EXTRACTION_PROMPT },
-          contentPart as any,
-        ],
+        content: [{ type: 'text', text: EXTRACTION_PROMPT }, contentPart],
       },
     ],
     maxRetries: 2,

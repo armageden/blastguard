@@ -1,5 +1,5 @@
-import { validateCopilotSql } from '/home/backlog/Amplify Your Ideas-aws hackathon/blastguard/src/lib/copilot/sqlGuard.ts';
-import { evaluateSelect } from '/home/backlog/Amplify Your Ideas-aws hackathon/blastguard/src/lib/copilot/evaluate.ts';
+import { validateCopilotSql } from '../../src/lib/copilot/sqlGuard.ts';
+import { evaluateSelect } from '../../src/lib/copilot/evaluate.ts';
 
 const rows = [
   { supplier_name: 'Sysco Heartland', invoice_number: 'SY-1', invoice_date: '2026-09-07', line_number: 1, raw_description: 'CHICKEN', canonical_name: 'Chicken', quantity: 30, unit: 'lb', unit_price: 4.78, extended: 143.4, flag_type: 'price_vs_catalog', flag_amount: 47.4, restaurant_name: 'Hazelwood' },
@@ -51,6 +51,37 @@ if (v5.ok) {
   const r = evaluateSelect(v5.ast, rows);
   check('avg chicken price 4.78', Math.abs((r.rows[0]?.avg_price ?? 0) - 4.78) < 0.001);
 }
+
+// --- regression tests: scalar-function-wrapped projections & alias isolation --
+// (a) a non-aggregate scalar function must NOT collapse the result set to one
+//     row: `lower(raw_description)` is a per-row projection, not an aggregate.
+const regA = validateCopilotSql('select lower(raw_description) as d from demo_dataset', 'anon');
+check('regression: lower(raw_description) validates', regA.ok === true);
+if (regA.ok) {
+  const r = evaluateSelect(regA.ast, rows);
+  check('regression: lower(raw_description) returns ALL 3 rows', r.rows.length === 3);
+}
+
+// (b) a scalar function WRAPPING an aggregate must evaluate the aggregate over
+//     the group — `round(sum(flag_amount), 2)` must be 47.4 / 7.6, not 0.
+const regB = validateCopilotSql(
+  'select supplier_name, round(sum(flag_amount), 2) as total from demo_dataset group by supplier_name order by total desc',
+  'anon',
+);
+check('regression: round(sum(...)) validates', regB.ok === true);
+if (regB.ok) {
+  const r = evaluateSelect(regB.ast, rows);
+  const bySupplier = Object.fromEntries(r.rows.map((x) => [x.supplier_name, x.total]));
+  check('regression: round(sum(flag_amount)) Sysco = 47.4', Math.abs((bySupplier['Sysco Heartland'] ?? 0) - 47.4) < 0.001);
+  check('regression: round(sum(flag_amount)) GreenFields = 7.6', Math.abs((bySupplier['GreenFields Produce'] ?? 0) - 7.6) < 0.001);
+}
+
+// (c) aliases must not leak across requests: an alias defined by one query is
+//     not a valid column in the next.
+const regC1 = validateCopilotSql('select sum(extended) as fake_col from demo_dataset', 'anon');
+const regC2 = validateCopilotSql('select fake_col from demo_dataset', 'anon');
+check('regression: first query (defines alias) validates', regC1.ok === true);
+check('regression: second query referencing a foreign alias is rejected', regC2.ok === false);
 
 // cross-mode copilot_lines passes validation on purpose: Postgres itself
 // refuses it (42501 / zero rows) — the wall is the database, not the parser.

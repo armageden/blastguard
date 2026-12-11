@@ -8,6 +8,8 @@ import { backend, fmtMoney, fmtDate } from '@/lib/browser';
 import { FlagBadge, StatusChip, Card, SectionLabel } from '@/components/ui';
 import { ShieldCheck, SendHorizonal, Hash } from 'lucide-react';
 
+type PortalResponse = { actor: string; body: string; created_at: string; response_hash?: string | null };
+
 type Portal = {
   valid: boolean;
   reason?: string;
@@ -15,9 +17,15 @@ type Portal = {
   supplier?: { name: string };
   restaurant?: { name: string };
   dispute?: { id: string; title: string; status: string; claim_total: number; supplier_message: string; created_at: string };
-  flags?: { id: string; flag_type: string; amount: number; summary: string; evidence: any }[];
-  responses?: { actor: string; body: string; created_at: string }[];
+  flags?: { id: string; flag_type: string; amount: number; summary: string; evidence: unknown }[];
+  responses?: PortalResponse[];
 };
+
+async function fetchPortal(token: string): Promise<Portal> {
+  const { data, error } = await backend().rpc('supplier_portal', { p_token: token });
+  if (error) throw new Error(error.message);
+  return data as Portal;
+}
 
 export function SupplierPortal() {
   const params = useParams<{ token: string }>();
@@ -26,15 +34,32 @@ export function SupplierPortal() {
   const [draft, setDraft] = useState('');
   const [sendState, setSendState] = useState<'idle' | 'busy' | 'sent' | 'error'>('idle');
 
-  async function load() {
-    const { data, error: e } = await backend().rpc('supplier_portal', { p_token: params.token });
-    if (e) setError(e.message);
-    else setPortal(data as Portal);
+  async function reload() {
+    try {
+      const p = await fetchPortal(params.token);
+      setPortal(p);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+    (async () => {
+      try {
+        const p = await fetchPortal(params.token);
+        if (!cancelled) {
+          setPortal(p);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [params.token]);
 
   async function respond() {
@@ -49,8 +74,8 @@ export function SupplierPortal() {
       if (res.error) throw new Error(res.error);
       setDraft('');
       setSendState('sent');
-      await load();
-    } catch (err: any) {
+      await reload();
+    } catch {
       setSendState('error');
     }
   }
@@ -127,6 +152,7 @@ export function SupplierPortal() {
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-bone-faint">
                   {r.actor === 'supplier' ? `${portal.supplier?.name} (you)` : portal.restaurant?.name} · {fmtDate(r.created_at)}
+                  {r.response_hash ? <span className="text-sage/80 normal-case tracking-normal"> · #{r.response_hash.slice(0, 12)}</span> : null}
                 </div>
                 <p className="text-sm text-bone-dim mt-0.5 leading-relaxed">{r.body}</p>
               </div>

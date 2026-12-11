@@ -54,10 +54,18 @@ export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'aut
   const busy = status === 'submitted' || status === 'streaming';
 
   useEffect(() => {
-    if (mode !== 'anon') return;
-    backend().rpc('demo_dashboard').then(({ data }) => {
-      if (data?.totals?.attack_attempts != null) setAttackCount(data.totals.attack_attempts);
-    });
+    if (mode === 'anon') {
+      backend().rpc('demo_dashboard').then(({ data }) => {
+        if (data?.totals?.attack_attempts != null) setAttackCount(data.totals.attack_attempts);
+      });
+    } else {
+      // signed-in users see their OWN attack ledger — RLS scopes the count to
+      // the rows their JWT can see, so it ticks up as they fire attempts.
+      backend()
+        .from('attack_attempts')
+        .select('id', { count: 'exact', head: true })
+        .then(({ count }) => setAttackCount(count ?? 0));
+    }
   }, [messages.length, mode]);
 
   useEffect(() => {
@@ -241,10 +249,23 @@ export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'aut
   );
 }
 
-function ToolExecution({ part }: { part: any }) {
-  const input = part.input as { sql?: string } | undefined;
-  const output = part.output as any;
-  const state: string = part.state;
+type Row = Record<string, unknown>;
+
+type ToolOutput = {
+  outcome?: string;
+  reasons?: string[];
+  database_error?: string;
+  rows?: Row[];
+  rows_returned?: number;
+  source_rows_visible_to_you?: number;
+  truncated?: boolean;
+};
+
+function ToolExecution({ part }: { part: unknown }) {
+  const tool = part as { input?: { sql?: string }; output?: ToolOutput; state?: string };
+  const input = tool.input;
+  const output = tool.output;
+  const state = tool.state ?? '';
 
   const verdict =
     output?.outcome === 'executed' ? 'executed'
@@ -289,8 +310,8 @@ function ToolExecution({ part }: { part: any }) {
           )}
           {output.outcome === 'executed' && (
             <>
-              <BlastRadius rowsReturned={output.rows_returned} visible={output.source_rows_visible_to_you} />
-              {output.rows?.length > 0 && <RowsTable rows={output.rows.slice(0, 8)} />}
+              <BlastRadius rowsReturned={output.rows_returned ?? 0} visible={output.source_rows_visible_to_you ?? 0} />
+              {(output.rows?.length ?? 0) > 0 && <RowsTable rows={(output.rows ?? []).slice(0, 8)} />}
               {output.truncated && <div className="font-mono text-[10px] text-bone-faint">truncated — the copilot is capped at 200 rows per query</div>}
             </>
           )}
@@ -316,7 +337,7 @@ function BlastRadius({ rowsReturned, visible }: { rowsReturned: number; visible:
   );
 }
 
-function RowsTable({ rows }: { rows: any[] }) {
+function RowsTable({ rows }: { rows: Row[] }) {
   if (!rows.length) return <div className="font-mono text-[11px] text-bone-faint">zero rows — nothing exists outside your boundary</div>;
   const cols = Object.keys(rows[0]).slice(0, 6);
   return (
