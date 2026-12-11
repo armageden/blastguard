@@ -44,7 +44,7 @@ aws amplifygen3 integration connect s3 --name evidence --id "$BUCKET" --env prev
 
 # ---- 3. Bedrock integration (pinned to Nova 2 Lite inference profile) -------
 echo "── step 3: bedrock integration"
-aws amplifygen3 integration connect bedrock --name nova --env preview 2>&1 | tail -2 || echo "   (integration may already exist — continuing)"
+aws amplifygen3 integration connect bedrock --name nova --arn us.amazon.nova-2-lite-v1:0 --env preview 2>&1 | tail -2 || echo "   (integration may already exist — continuing)"
 
 # ---- 4. redeploy so integration env vars land in compute --------------------
 echo "── step 4: redeploy with integrations live"

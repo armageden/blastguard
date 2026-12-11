@@ -50,7 +50,9 @@ function severityFor(amount: number): 'low' | 'medium' | 'high' {
  *  shrinkflation — case pack shrank versus the catalog pack at a flat case
  *    price. One per line, displaces price flags on that line.
  *  math_error — printed extension disagrees with quantity × unit price.
- *  price_vs_catalog — billed unit price above the contracted price.
+ *  price_vs_catalog — billed unit price above the contracted price. On a CASE
+ *    line the case price is divided by the pack size and compared per base
+ *    unit, so a case-price hike is caught even when the pack size held.
  *  price_creep — no contract price to lean on, but statistically significant
  *    against the trailing average (≥4% and ≥2σ, or ≥4% from a price that had
  *    never moved).
@@ -129,6 +131,41 @@ export function detectFlags(args: {
             unit_price: line.unit_price,
           },
         });
+      }
+    }
+
+    // ---- case-unit price hike -------------------------------------------
+    // A case line's unit_price is per CASE, while the contract price is per
+    // base unit (per lb, per ea). Comparing them directly is meaningless, so
+    // divide the case price by the pack size and compare the effective
+    // per-unit price against the contract. Shrinkflation (above) already
+    // handled the case where the pack size itself fell; this catches the case
+    // where the pack held but the case price rose.
+    if (ctx && line.unit === 'case' && line.unit_price != null && line.quantity != null) {
+      const pack = line.pack_size ?? ctx.pack_size;
+      if (pack != null && pack > 0 && ctx.agreed_unit_price != null) {
+        const effectiveUnitPrice = line.unit_price / pack;
+        const effectiveQty = line.quantity * pack;
+        if (effectiveUnitPrice > ctx.agreed_unit_price + 0.0001) {
+          const amount = r2((effectiveUnitPrice - ctx.agreed_unit_price) * effectiveQty);
+          flags.push({
+            flag_type: 'price_vs_catalog',
+            line_number: line.line_number,
+            amount,
+            severity: severityFor(amount),
+            evidence: {
+              summary: `Case billed at ${money(line.unit_price)} (${line.pack_size ?? pack}${line.pack_unit ?? ctx.pack_unit ?? ''} per case) is ${money(effectiveUnitPrice)}/${ctx.pack_unit ?? 'unit'} effective against a contracted ${money(ctx.agreed_unit_price)}/${ctx.pack_unit ?? 'unit'} — +${r2((effectiveUnitPrice / ctx.agreed_unit_price - 1) * 100)}% across ${r2(effectiveQty)} ${ctx.pack_unit ?? 'units'}.`,
+              case_price: line.unit_price,
+              pack_size: line.pack_size ?? pack,
+              pack_unit: line.pack_unit ?? ctx.pack_unit,
+              effective_unit_price: r2(effectiveUnitPrice),
+              agreed_unit_price: ctx.agreed_unit_price,
+              qty_cases: line.quantity,
+              effective_qty: r2(effectiveQty),
+            },
+          });
+          continue;
+        }
       }
     }
 

@@ -35,7 +35,8 @@ select 'oracle: ' || (select count(*) from invoices) || ' invoices, '
   || (select count(*) from flags) || ' flags, $'
   || (select round(sum(amount),2) from flags) || ' flagged, $'
   || (select round(sum(amount),2) from flags where status='recovered') || ' recovered, $'
-  || (select round(sum(flag_amount),2) from demo_dataset) || ' dataset';
+  || (select round(sum(flag_amount),2) from demo_dataset) || ' dataset flagged, $'
+  || (select round(sum(extended),2) from demo_dataset) || ' dataset extended';
 SQL
 
 DATASET_SUM=$(psql -h $SOCK -p 5456 -U postgres -d postgres -tA -c "select round(sum(flag_amount),2) from demo_dataset;")
@@ -43,7 +44,14 @@ if [ "$DATASET_SUM" != "261.27" ]; then
   echo "✗ demo_dataset baseline sum is \$${DATASET_SUM}, expected \$261.27"
   exit 1
 fi
-echo "✓ demo_dataset baseline sum = \$261.27"
+echo "✓ demo_dataset baseline flag sum = \$261.27"
+
+DATASET_EXT=$(psql -h $SOCK -p 5456 -U postgres -d postgres -tA -c "select round(sum(extended),2) from demo_dataset;")
+if [ "$DATASET_EXT" != "1305.41" ]; then
+  echo "✗ demo_dataset extended sum is \$${DATASET_EXT}, expected \$1305.41"
+  exit 1
+fi
+echo "✓ demo_dataset extended sum = \$1305.41"
 
 # Offline RLS negative checks: prove the migration-12 privilege-escalation fixes
 # at the policy level, with no backend. Seed two tenants + the demo restaurant as

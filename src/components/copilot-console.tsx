@@ -59,11 +59,13 @@ export default function CopilotConsole({ mode = 'anon' }: { mode?: 'anon' | 'aut
         if (data?.totals?.attack_attempts != null) setAttackCount(data.totals.attack_attempts);
       });
     } else {
-      // signed-in users see their OWN attack ledger — RLS scopes the count to
-      // the rows their JWT can see, so it ticks up as they fire attempts.
+      // signed-in users see their OWN blocked-attempt ledger — RLS scopes the
+      // count to the rows their JWT can see, and only refused/failed attempts
+      // (verdict rejected/error) count, matching the /demo counter.
       backend()
         .from('attack_attempts')
         .select('id', { count: 'exact', head: true })
+        .in('verdict', ['rejected', 'error'])
         .then(({ count }) => setAttackCount(count ?? 0));
     }
   }, [messages.length, mode]);

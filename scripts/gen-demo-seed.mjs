@@ -249,7 +249,7 @@ push(`insert into public.demo_dataset (restaurant_name, supplier_name, invoice_n
 push(`select`);
 push(`  '${esc(DEMO_RESTAURANT_NAME)}', s.name, i.invoice_number, i.invoice_date, 0,`);
 push(`  coalesce(f.evidence->>'summary', 'Invoice-level flag: ' || coalesce(i.invoice_number, '')),`);
-push(`  null::text, 1::numeric, 'invoice'::text, i.total, i.total, null::numeric, null::text, f.flag_type, f.amount`);
+push(`  null::text, null::numeric, 'invoice'::text, null::numeric, null::numeric, null::numeric, null::text, f.flag_type, f.amount`);
 push(`from public.flags f`);
 push(`join public.invoices i on i.id = f.invoice_id`);
 push(`left join public.suppliers s on s.id = i.supplier_id`);

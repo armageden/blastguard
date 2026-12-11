@@ -24,7 +24,7 @@ Each leak is small. Stacked across a year they are the margin. In BlastGuard's d
 ## What BlastGuard does
 
 1. **Snap or upload an invoice** — PDF or phone photo, uploaded straight to S3 through a presigned URL (the app server never touches the bytes).
-2. **Nova 2 Lite reads it** — Amazon Bedrock's multimodal model extracts every line with its bounding box, and is explicitly instructed *never to repair the invoice's arithmetic*, because the arithmetic is the evidence.
+2. **Nova 2 Lite reads it** — Amazon Bedrock's multimodal model extracts every structured line (description, quantity, unit, printed price, printed extension, pack size, and normalized line coordinates stored on `invoice_lines.bbox`), and is explicitly instructed *never to repair the invoice's arithmetic*, because the arithmetic is the evidence.
 3. **Deterministic reconciliation** — tested TypeScript, not LLM judgment: contract-price checks, statistical creep detection (trailing average + standard deviation across prior invoice history), pack-size shrinkflation, exact-duplicate detection, extension arithmetic. Every flag is priced to the cent.
 4. **Evidence-backed disputes** — flags bundle into disputes with exact dollar claims, a printed-evidence trail, and a **zero-trust supplier portal**: a bare-token link that opens without any login and can read exactly one dispute through a fixed-shape SQL window. Supplier responses are hash-chained — neither side can rewrite the thread.
 5. **The copilot** — a natural-language interface over the reconciliation data. Its generated SQL is parser-validated to a single read-only SELECT over one flat table, logged to `attack_attempts` by `service_role` **before** execution (then updated in place with the outcome), fetched via PostgREST with the caller's own credentials — a signed-in user's JWT, or the anon publishable key in demo mode — under Postgres RLS, and evaluated in memory over only the RLS-returned rows. It is the technical heart of the project, and it is deliberately hostile-testable in public.
@@ -60,7 +60,9 @@ Most AI copilots sit in front of a database with a service credential and a syst
 | **Postgres RLS** | The copilot never holds service credentials. Its queries execute through the Amplify Data API as the caller — a user's own JWT, or the anonymous publishable key in demo mode. Tenant tables are permission-denied or zero-rows whatever the prompt says | **Security** — the blast radius of a fully compromised copilot is the rows the caller can already see |
 | **Audit ledger** | Every generated query is written to `attack_attempts` by the service role *before* execution — a `validated` row first, updated in place with the `executed`/`error` outcome after. The copilot has no INSERT on it | Accountability — the copilot cannot erase evidence of its own attacks |
 
-The [attack sandbox](/demo/copilot) ships with preset attacks: cross-tenant reads, `DROP TABLE`, schema probing of the auth tables, direct table access, UNION injection. Watch them die — first at the validator, and for the ones crafted to pass validation, at Postgres itself. The attack counter on the page is the real `attack_attempts` table.
+The [attack sandbox](/demo/copilot) ships with preset attacks: cross-tenant reads, `DROP TABLE`, schema probing of the auth tables, direct table access, UNION injection. Watch them die — first at the validator, and for the ones crafted to pass validation, at Postgres itself. The attack counter on the page is the real `attack_attempts` table, filtered to **blocked/refused attempts** (verdicts `rejected`/`error`) so it reflects what the wall actually stopped.
+
+One honest limit, stated plainly: the copilot fetches the caller's RLS-visible rows with a single `SELECT *` capped at **PostgREST's 1,000-row limit**, then applies `WHERE`/`GROUP BY`/`ORDER BY` in memory. It does not claim unbounded scale — at demo and single-location volumes that ceiling is far above the data, and it is a documented constraint rather than a silent one.
 
 The authenticated [/app](/app) workspace is the full commercial product loop, not a mock: manage your supplier/contract catalog (or load a starter catalog), upload a real PDF/image invoice and inspect every extracted line with its `match_score`, turn any flag into a dispute with a zero-login hash-chained supplier portal link, and query your own data through the RLS-sandboxed copilot — all through your own JWT under Postgres RLS.
 
@@ -77,13 +79,13 @@ precision       : 100.0%  (11 true / 0 false positives)
 recall          : 100.0%  (0 missed)
 dollar accuracy : EXACT — every flag to the cent
 tricky negatives: 3/3 silent
-detector positives: 1/1 fired
+detector positives: 2/2 fired
 ✓ EVAL PASS — detection is exact on the planted corpus
 ```
 
-The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires the `price_creep` detector positively on its own synthetic line (a 12% jump, z=6, $12.00 exactly) and checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
+The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires two detector positives on its own synthetic lines: the `price_creep` detector (a 12% jump, z=6, $12.00 exactly) and a **case-unit price hike** — a 10 lb chicken case billed at $42.00/case ($4.20/lb effective) against a $3.20/lb contract must flag `price_vs_catalog` for exactly $20.00 on 2 cases, even though the pack size never changed. It also checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
 
-The copilot SQL sandbox is separately verified — `npm test` runs 36 cases: honest analytical queries execute correctly against an in-memory evaluator; every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
+The copilot SQL sandbox is separately verified — `npm test` runs 56 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
 
 And the walls themselves — `npm run verify:rls` against the live backend runs 15 checks: it signs up two throwaway tenants, plants rows, and asserts cross-tenant reads return zero rows, cross-tenant writes are refused, anon reads are permission-denied, copilot-shaped attack queries die at Postgres, a self-seating privilege-escalation into another tenant's `restaurant_members` is refused, and forging a demo restaurant is refused. *(Output refreshed after each deploy; see `docs/rls-verification.md`.)*
 
@@ -94,8 +96,9 @@ phone / scanner
       │  presigned PUT (bytes never touch the app server)
       ▼
 ┌───────────┐     extract      ┌──────────────────┐
-│  S3 bucket │ ──────────────▶ │  Nova 2 Lite      │  multimodal, bounding boxes,
-│ (evidence) │                 │  (Amazon Bedrock) │  arithmetic left broken on purpose
+│  S3 bucket │ ──────────────▶ │  Nova 2 Lite      │  multimodal, structured lines,
+│ (evidence) │                 │  (Amazon Bedrock) │  bbox stored on invoice_lines,
+│            │                 │                   │  arithmetic left broken on purpose
 └───────────┘                  └──────────────────┘
                                         │ structured lines
                                         ▼
@@ -145,7 +148,7 @@ docs/                  architecture, security model, verification outputs
 ```bash
 npm install
 npm run dev        # local Next.js — the demo shell renders without a backend
-npm test           # copilot sandbox: 36 cases
+npm test           # copilot sandbox: 56 cases
 npm run eval       # detection benchmark: must print EVAL PASS
 npm run gen:seed   # regenerate the demo seed migration (never hand-edit it)
 ```
