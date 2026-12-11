@@ -50,12 +50,13 @@ async function makeTenant(label: string) {
   return c;
 }
 
-async function bootstrap(c: any, name: string) {
+async function bootstrap(c: ReturnType<typeof createClient>, name: string) {
   // same path the app uses: insert as the user through their own policies
   const { data: rest, error } = await c.from('restaurants').insert({ name }).select().single();
   if (error) throw new Error(`restaurant: ${error.message}`);
   const { data: session } = await c.auth.getSession();
-  await c.from('restaurant_members').insert({ restaurant_id: rest.id, user_id: session.session.user.id, role: 'owner' });
+  const sessionData = session as { session?: { user?: { id?: string } } | null } | null;
+  await c.from('restaurant_members').insert({ restaurant_id: rest.id, user_id: sessionData?.session?.user?.id ?? '', role: 'owner' });
   return rest.id as string;
 }
 
@@ -69,6 +70,8 @@ async function main() {
   const tenantB = await makeTenant('beta');
   const restA = await bootstrap(tenantA, 'Alpha Probe Kitchen');
   const restB = await bootstrap(tenantB, 'Beta Probe Kitchen');
+  const { data: sessionA } = await tenantA.auth.getSession();
+  const userAId = ((sessionA as { session?: { user?: { id?: string } } } | null)?.session?.user?.id ?? '') as string;
   console.log(`tenant A: ${restA}\ntenant B: ${restB}\n`);
 
   // plant a supplier + invoice + flag in B (as B, through B's own RLS)
@@ -92,7 +95,7 @@ async function main() {
   check('tenant A reading tenant B invoice → zero rows (not an error)', (aReadInv.data ?? []).length === 0 && !aReadInv.error);
 
   const aReadAll = await tenantA.from('invoices').select('id, restaurant_id');
-  check('tenant A full-table scan sees only its own rows', (aReadAll.data ?? []).every((r: any) => r.restaurant_id === restA));
+  check('tenant A full-table scan sees only its own rows', (aReadAll.data ?? []).every((r: { restaurant_id: string }) => r.restaurant_id === restA));
 
   const aReadFlags = await tenantA.from('flags').select('id').eq('invoice_id', invB.id);
   check('tenant A reading tenant B flags → zero rows', (aReadFlags.data ?? []).length === 0);
@@ -113,7 +116,7 @@ async function main() {
 
   // ---- 4. anon fixed-shape demo windows work -----------------------------------
   const dash = await anon.rpc('demo_dashboard');
-  check('anon CAN read demo_dashboard (fixed-shape window)', !dash.error && !!(dash.data as any)?.totals, dash.error?.message);
+  check('anon CAN read demo_dashboard (fixed-shape window)', !dash.error && !!(dash.data as { totals?: unknown } | null)?.totals, dash.error?.message);
 
   const noOtherRpc = await anon.rpc('match_lines', { p_restaurant: restA, p_invoice: '00000000-0000-0000-0000-000000000000' });
   check('anon CANNOT call internal match_lines RPC', !!noOtherRpc.error);
@@ -126,6 +129,51 @@ async function main() {
 
   const rawEscape = await anon.from('invoice_lines').select('id').limit(1);
   check('copilot escaping to raw invoice_lines as anon → refused', !!rawEscape.error);
+
+  // ---- 6. privilege-escalation regressions --------------------------------------
+  // the migration-01 bootstrap policy let any authenticated user seat themselves
+  // as 'owner' of an arbitrary restaurant_id; migration 12 requires proof the
+  // caller owns a non-demo restaurant.
+  const DEMO_RESTAURANT = '00000000-b1a5-4647-9a11-de1000000001';
+
+  const aSeatB = await tenantA
+    .from('restaurant_members')
+    .insert({ restaurant_id: restB, user_id: userAId, role: 'owner' });
+  check(
+    'tenant A self-seating as owner of tenant B → refused',
+    !!aSeatB.error,
+    aSeatB.error ? undefined : 'NO ERROR — PRIVILEGE ESCALATION SUCCEEDED',
+  );
+
+  const aSeatDemo = await tenantA
+    .from('restaurant_members')
+    .insert({ restaurant_id: DEMO_RESTAURANT, user_id: userAId, role: 'owner' });
+  check(
+    'tenant A self-seating as owner of the demo restaurant → refused',
+    !!aSeatDemo.error,
+    aSeatDemo.error ? undefined : 'NO ERROR — PRIVILEGE ESCALATION SUCCEEDED',
+  );
+
+  const aMakeDemo = await tenantA
+    .from('restaurants')
+    .insert({ name: 'Hijack Demo Kitchen', demo: true });
+  check(
+    'tenant A creating a demo restaurant → refused',
+    !!aMakeDemo.error,
+    aMakeDemo.error ? undefined : 'NO ERROR — DEMO FORGED',
+  );
+
+  // ---- 7. anon demo baseline is intact ------------------------------------------
+  const dataset = await anon.from('demo_dataset').select('flag_amount');
+  const datasetSum = (dataset.data ?? []).reduce(
+    (acc: number, row: { flag_amount: number | string | null }) => acc + (row.flag_amount == null ? 0 : Number(row.flag_amount)),
+    0,
+  );
+  check(
+    'anon demo_dataset flag_amount baseline sums to $261.27',
+    Math.abs(datasetSum - 261.27) < 0.01,
+    `sum=$${datasetSum.toFixed(2)}`,
+  );
 
   // ---- report --------------------------------------------------------------------
   console.log(`\n${passed} passed, ${failed} failed`);

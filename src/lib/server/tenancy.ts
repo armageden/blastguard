@@ -10,14 +10,15 @@ export async function firstRestaurantFor(jwt: string): Promise<string | null> {
 
 export async function restaurantsFor(jwt: string): Promise<{ id: string; name: string; role: string }[]> {
   const client = userClient(jwt);
-  const { data: memberships } = await client.from('restaurant_members').select('restaurant_id, role');
-  if (!memberships?.length) return [];
-  const ids = memberships.map((m: any) => m.restaurant_id);
-  const { data: restaurants } = await client.from('restaurants').select('id, name').in('id', ids);
-  return (restaurants ?? []).map((r: any) => ({
+  const { data: membershipData } = await client.from('restaurant_members').select('restaurant_id, role');
+  const memberships = (membershipData ?? []) as { restaurant_id: string; role: string }[];
+  if (!memberships.length) return [];
+  const ids = memberships.map((m) => m.restaurant_id);
+  const { data: restaurantData } = await client.from('restaurants').select('id, name').in('id', ids);
+  return ((restaurantData ?? []) as { id: string; name: string }[]).map((r) => ({
     id: r.id,
     name: r.name,
-    role: memberships.find((m: any) => m.restaurant_id === r.id)?.role ?? 'staff',
+    role: memberships.find((m) => m.restaurant_id === r.id)?.role ?? 'staff',
   }));
 }
 

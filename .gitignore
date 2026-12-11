@@ -46,3 +46,9 @@ next-env.d.ts
 
 # amplify build output
 /.amplify
+
+# agent security-scan hook state
+/.mimosa/
+
+# demo video binaries (kept on disk, not tracked)
+docs/video/*.mp4

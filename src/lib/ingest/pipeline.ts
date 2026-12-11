@@ -10,6 +10,56 @@ function s3() {
   return new S3Client({ region: process.env.BUCKET_REGION ?? process.env.AWS_REGION ?? 'us-east-1' });
 }
 
+/**
+ * Normalize a supplier name for matching: lowercase, punctuation to spaces,
+ * drop legal/generic suffixes (inc, llc, corp, foods, distribution, …), and
+ * collapse whitespace. Both sides of every comparison go through this, so
+ * "Sysco Heartland Foods Inc." and "sysco heartland" agree.
+ */
+function normalizeSupplierName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\b(inc|llc|corp|co|ltd|company|foodservice|foods|distribution)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Distinctive (>4 char) tokens of a normalized name, for a last-resort match. */
+function distinctiveTokens(name: string): string[] {
+  return normalizeSupplierName(name)
+    .split(' ')
+    .filter((t) => t.length >= 4);
+}
+
+/**
+ * Match an extracted supplier name against the restaurant's existing suppliers:
+ * exact normalized match, then substring, then a shared distinctive token.
+ * Returns the matched supplier id or null.
+ */
+function matchSupplierId(
+  extractedName: string,
+  suppliers: { id: string; normalized_name: string | null }[],
+): string | null {
+  const target = normalizeSupplierName(extractedName);
+  if (!target) return null;
+
+  const exact = suppliers.find((s) => normalizeSupplierName(s.normalized_name ?? '') === target);
+  if (exact) return exact.id;
+
+  const substring = suppliers.find((s) => {
+    const n = normalizeSupplierName(s.normalized_name ?? '');
+    return n.length > 0 && (target.includes(n) || n.includes(target));
+  });
+  if (substring) return substring.id;
+
+  const targetTokens = new Set(distinctiveTokens(extractedName));
+  const tokenHit = suppliers.find((s) =>
+    distinctiveTokens(s.normalized_name ?? '').some((t) => targetTokens.has(t)),
+  );
+  return tokenHit?.id ?? null;
+}
+
 export type PipelineResult =
   | { ok: true; invoiceId: string; lines: number; flags: number; recoverable: number }
   | { ok: false; stage: string; message: string };
@@ -34,6 +84,7 @@ export async function processInvoice(invoiceId: string): Promise<PipelineResult>
   if (error || !invoice) return { ok: false, stage: 'load', message: error?.message ?? 'invoice missing' };
 
   const restaurantId = invoice.restaurant_id as string;
+  let extractedSupplier: string | null = null;
 
   try {
     // ---- extract (skipped when lines already exist: resume) ---------------
@@ -80,14 +131,15 @@ export async function processInvoice(invoiceId: string): Promise<PipelineResult>
       // supplier matching by name — attach existing supplier or leave null
       let supplierId: string | null = null;
       if (extraction.supplier_name) {
-        const normalized = extraction.supplier_name.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+        extractedSupplier = extraction.supplier_name;
         const { data: suppliers } = await svc
           .from('suppliers')
           .select('id, normalized_name')
           .eq('restaurant_id', restaurantId);
-        const hit = (suppliers ?? []).find((s: any) => s.normalized_name === normalized)
-          ?? (suppliers ?? []).find((s: any) => normalized.includes(s.normalized_name) || s.normalized_name.includes(normalized));
-        supplierId = hit?.id ?? null;
+        supplierId = matchSupplierId(
+          extraction.supplier_name,
+          (suppliers ?? []) as { id: string; normalized_name: string | null }[],
+        );
       }
 
       await svc
@@ -100,7 +152,7 @@ export async function processInvoice(invoiceId: string): Promise<PipelineResult>
           subtotal: extraction.subtotal,
           tax: extraction.tax,
           total: extraction.total,
-          extraction: extraction as any,
+          extraction: extraction as unknown as Record<string, unknown>,
           extraction_confidence: extraction.confidence,
           updated_at: new Date().toISOString(),
         })
@@ -117,12 +169,12 @@ export async function processInvoice(invoiceId: string): Promise<PipelineResult>
       .eq('invoice_id', invoiceId);
 
     await audit(restaurantId, 'service', 'pipeline_completed', {
-      lines: lineCount ?? 0, flags, recoverable: amount,
+      lines: lineCount ?? 0, flags, recoverable: amount, extracted_supplier: extractedSupplier,
     }, { type: 'invoice', id: invoiceId });
 
     return { ok: true, invoiceId, lines: lineCount ?? 0, flags, recoverable: amount };
-  } catch (err: any) {
-    const message = String(err?.message ?? err).slice(0, 400);
+  } catch (err) {
+    const message = String((err as Error)?.message ?? err).slice(0, 400);
     await svc
       .from('invoices')
       .update({ status: 'error', error_message: message, updated_at: new Date().toISOString() })

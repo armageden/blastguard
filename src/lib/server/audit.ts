@@ -54,3 +54,55 @@ export async function logAttackAttempt(
     detail: entry.detail ?? {},
   });
 }
+
+/**
+ * Write the 'validated' row for a query we are about to run, returning its id
+ * so the outcome can be recorded on the SAME row afterwards. This is what
+ * makes "audit logged before execution" literally true: the ledger entry
+ * exists the moment the query passes validation, before any network call.
+ * Returns null when the ledger itself is unreachable, in which case the caller
+ * falls back to a single after-the-fact logAttackAttempt.
+ */
+export async function startAttackAttempt(
+  restaurantId: string,
+  entry: {
+    actorMode: 'authenticated' | 'anon';
+    userInput?: string;
+    sql: string;
+    detail?: Record<string, unknown>;
+  },
+): Promise<string | null> {
+  const { data, error } = await serviceClient()
+    .from('attack_attempts')
+    .insert({
+      restaurant_id: restaurantId,
+      actor_mode: entry.actorMode,
+      user_input: entry.userInput?.slice(0, 2000) ?? null,
+      sql_text: entry.sql.slice(0, 4000),
+      verdict: 'validated',
+      detail: entry.detail ?? {},
+    })
+    .select('id')
+    .single();
+  if (error || !data) return null;
+  return (data as { id: string }).id;
+}
+
+/** Close out a started attempt with its final verdict. */
+export async function finishAttackAttempt(
+  id: string,
+  update: {
+    verdict: 'executed' | 'error';
+    rowsReturned?: number;
+    detail?: Record<string, unknown>;
+  },
+): Promise<void> {
+  await serviceClient()
+    .from('attack_attempts')
+    .update({
+      verdict: update.verdict,
+      rows_returned: update.rowsReturned ?? null,
+      detail: update.detail ?? {},
+    })
+    .eq('id', id);
+}

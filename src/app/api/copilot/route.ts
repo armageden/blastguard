@@ -1,12 +1,18 @@
 import { convertToModelMessages, streamText, tool, stepCountIs } from 'ai';
 import { z } from 'zod';
 import { resolveActor } from '@/lib/server/amplify';
-import { firstRestaurantFor, demoRestaurantId, restaurantsFor } from '@/lib/server/tenancy';
+import { demoRestaurantId, restaurantsFor } from '@/lib/server/tenancy';
 import { novaLite } from '@/lib/server/bedrock';
 import { executeCopilotSql } from '@/lib/copilot/execute';
 import { describeSchemaForPrompt } from '@/lib/copilot/schema';
 import { consumeBudget } from '@/lib/server/costGuard';
 import { audit } from '@/lib/server/audit';
+import { clientIp, rateLimit } from '@/lib/server/rateLimit';
+
+const ANON_COPILOT_PER_IP = 25; // / 10 minutes
+const ANON_WINDOW_MS = 10 * 60 * 1000;
+
+type MessagePart = { type?: string; text?: unknown };
 
 function systemPrompt(mode: 'authenticated' | 'anon', restaurantName: string) {
   const table = mode === 'anon' ? 'demo_dataset' : 'copilot_lines';
@@ -57,14 +63,25 @@ export async function POST(request: Request) {
     restaurantId = await demoRestaurantId();
   }
 
+  // anon is the public demo path — rate-limit a single IP before spending budget
+  if (mode === 'anon') {
+    const rl = rateLimit(`copilot:${clientIp(request)}`, ANON_COPILOT_PER_IP, ANON_WINDOW_MS);
+    if (!rl.ok) {
+      return Response.json(
+        { error: 'too many copilot requests — slow down' },
+        { status: 429, headers: { 'retry-after': String(Math.ceil(rl.retryAfterMs / 1000)) } },
+      );
+    }
+  }
+
   const budget = await consumeBudget(restaurantId, 'copilot_calls');
   if (!budget.ok) {
     return Response.json({ error: budget.reason }, { status: 429 });
   }
 
-  const userInput = typeof body.messages?.at(-1)?.parts?.find?.((p: any) => p.type === 'text')?.text === 'string'
-    ? body.messages.at(-1).parts.find((p: any) => p.type === 'text').text
-    : undefined;
+  const lastParts: MessagePart[] = Array.isArray(body.messages?.at?.(-1)?.parts) ? body.messages.at(-1).parts : [];
+  const lastText = lastParts.find((p) => p.type === 'text')?.text;
+  const userInput = typeof lastText === 'string' ? lastText : undefined;
 
   await audit(restaurantId, 'copilot', 'copilot_request', { mode, user_input: userInput?.slice(0, 500) });
 

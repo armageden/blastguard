@@ -8,7 +8,7 @@ import { anonClient } from '@/lib/server/amplify';
 export async function POST() {
   const { data, error } = await anonClient().rpc('demo_dashboard');
   if (error) return Response.json({ ok: false }, { status: 500 });
-  return Response.json({ ok: true, flags: (data as any)?.totals?.flags ?? null });
+  return Response.json({ ok: true, flags: (data as { totals?: { flags?: number } } | null)?.totals?.flags ?? null });
 }
 
 export async function GET() {

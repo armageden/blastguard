@@ -35,7 +35,8 @@ export default function SecurityModel() {
               <strong className="text-bone">Row-level security</strong> on every tenant table, keyed by
               <code className="font-mono text-[13px] text-ember-hot"> restaurant_id in (select private.my_restaurant_ids())</code>.
               UPDATE policies carry both USING and WITH CHECK. SECURITY DEFINER helpers live in a private schema
-              with an empty search_path and are revoked from every role.
+              with an empty search_path and are revoked from public and anon (with only the RLS membership helpers
+              granted to authenticated, and fixed-shape read/respond windows granted to anon/authenticated).
             </li>
             <li>
               <strong className="text-bone">An append-only audit ledger.</strong> Every query the copilot generates
@@ -70,9 +71,9 @@ export default function SecurityModel() {
           <h2 className="font-display text-2xl font-semibold text-bone mb-3">Prove it</h2>
           <p>
             <Link href="/demo/copilot" className="text-ember underline underline-offset-2 decoration-ember/40">Open the attack sandbox</Link>{' '}
-            and fire the presets. Then read <code className="font-mono text-[13px] text-ember-hot">scripts/verify-rls.mjs</code> in the
+            and fire the presets. Then read <code className="font-mono text-[13px] text-ember-hot">scripts/verify-rls.ts</code> in the
             repository — it signs up two throwaway tenants, plants rows in each, and asserts the cross-tenant reads
-            and writes all fail. The output of that script is in the README, unedited.
+            and writes all fail. The unedited output of that script lives in <code className="font-mono text-[13px] text-ember-hot">docs/rls-verification.md</code>.
           </p>
         </section>
       </div>

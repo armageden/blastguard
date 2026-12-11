@@ -5,6 +5,41 @@ import { audit } from '../server/audit';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+type InvoiceRow = {
+  id: string;
+  restaurant_id: string;
+  supplier_id: string | null;
+  invoice_number: string | null;
+  invoice_date: string | null;
+  total: number | null;
+  is_demo_upload: boolean;
+};
+
+type LineRow = {
+  id: string;
+  line_number: number;
+  raw_description: string;
+  quantity: number | null;
+  unit: string | null;
+  unit_price: number | null;
+  extended: number | null;
+  pack_size: number | null;
+  pack_unit: string | null;
+};
+
+type MatchRow = {
+  line_id: string;
+  catalog_item_id: string | null;
+  canonical_name: string | null;
+  similarity: number;
+  catalog_pack_size: number | null;
+  catalog_pack_unit: string | null;
+};
+
+type PriceRow = { catalog_item_id: string; unit_price: number };
+type PriorLineRow = { catalog_item_id: string; unit_price: number | null; invoice_id: string };
+type DateRow = { id: string; invoice_date: string | null };
+
 /**
  * Deterministic reconciliation for one invoice. Loads everything service-side
  * (reconciliation is a system process, not a user answer), runs the pure
@@ -16,63 +51,67 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export async function reconcileInvoice(invoiceId: string): Promise<{ flags: number; amount: number }> {
   const svc = serviceClient();
 
-  const { data: invoice, error: invErr } = await svc
+  const { data: invoiceData, error: invErr } = await svc
     .from('invoices')
-    .select('id, restaurant_id, supplier_id, invoice_number, invoice_date, total')
+    .select('id, restaurant_id, supplier_id, invoice_number, invoice_date, total, is_demo_upload')
     .eq('id', invoiceId)
     .single();
+  const invoice = invoiceData as InvoiceRow | null;
   if (invErr || !invoice) throw new Error(`invoice not found: ${invErr?.message ?? 'missing'}`);
 
-  const restaurantId = invoice.restaurant_id as string;
+  const restaurantId = invoice.restaurant_id;
 
-  const { data: lines } = await svc
+  const { data: lineData } = await svc
     .from('invoice_lines')
     .select('id, line_number, raw_description, quantity, unit, unit_price, extended, pack_size, pack_unit')
     .eq('invoice_id', invoiceId)
     .order('line_number');
+  const lines = (lineData ?? []) as LineRow[];
 
   // ---- fuzzy match lines to catalog via pg_trgm ---------------------------
-  const { data: matches, error: matchErr } = await svc.rpc('match_lines', {
+  const { data: matchData, error: matchErr } = await svc.rpc('match_lines', {
     p_restaurant: restaurantId,
     p_invoice: invoiceId,
   });
   if (matchErr) throw new Error(`match_lines failed: ${matchErr.message}`);
+  const matches = (matchData ?? []) as MatchRow[];
 
   const MATCH_THRESHOLD = 0.38;
   const catalogByLine = new Map<number, CatalogContext>();
 
-  if (matches?.length) {
+  if (matches.length) {
     const itemIds = matches
-      .filter((m: any) => m.similarity >= MATCH_THRESHOLD && m.catalog_item_id)
-      .map((m: any) => m.catalog_item_id);
-    const { data: priceRows } = itemIds.length
-      ? await svc.from('catalog_prices').select('catalog_item_id, unit_price').in('catalog_item_id', itemIds)
-      : { data: [] as any[] };
+      .filter((m) => m.similarity >= MATCH_THRESHOLD && m.catalog_item_id)
+      .map((m) => m.catalog_item_id);
+
+    const priceRows: PriceRow[] = itemIds.length
+      ? ((await svc.from('catalog_prices').select('catalog_item_id, unit_price').in('catalog_item_id', itemIds)).data ?? []) as PriceRow[]
+      : [];
     const maxPriceByItem = new Map<string, number>();
-    for (const p of priceRows ?? []) {
+    for (const p of priceRows) {
       const cur = maxPriceByItem.get(p.catalog_item_id) ?? 0;
       if (p.unit_price > cur) maxPriceByItem.set(p.catalog_item_id, p.unit_price);
     }
 
     // trailing stats per matched item: every earlier invoice line for it
-    const { data: priorLines } = itemIds.length
-      ? await svc
+    const priorLines: PriorLineRow[] = itemIds.length
+      ? ((await svc
           .from('invoice_lines')
           .select('catalog_item_id, unit_price, invoice_id')
           .eq('restaurant_id', restaurantId)
           .in('catalog_item_id', itemIds)
-          .neq('invoice_id', invoiceId)
-      : { data: [] as any[] };
+          .neq('invoice_id', invoiceId)).data ?? []) as PriorLineRow[]
+      : [];
 
-    const priorDates = new Map<string, string>();
-    if (priorLines?.length) {
-      const invIds = [...new Set(priorLines.map((l: any) => l.invoice_id))];
+    const priorDates = new Map<string, string | null>();
+    if (priorLines.length) {
+      const invIds = [...new Set(priorLines.map((l) => l.invoice_id))];
       const { data: invs } = await svc.from('invoices').select('id, invoice_date').in('id', invIds);
-      for (const i of invs ?? []) priorDates.set(i.id, i.invoice_date);
+      for (const i of (invs ?? []) as DateRow[]) priorDates.set(i.id, i.invoice_date);
     }
 
-    for (const line of lines ?? []) {
-      const m = matches.find((mm: any) => mm.line_id === line.id);
+    for (const line of lines) {
+      const m = matches.find((mm) => mm.line_id === line.id);
       if (!m || !m.catalog_item_id || m.similarity < MATCH_THRESHOLD) continue;
 
       // persist the match itself
@@ -81,18 +120,18 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
         .update({ catalog_item_id: m.catalog_item_id, match_score: r2(m.similarity) })
         .eq('id', line.id);
 
-      const trailing = (priorLines ?? []).filter((p: any) => {
+      const trailing = priorLines.filter((p) => {
         if (p.catalog_item_id !== m.catalog_item_id || p.unit_price == null) return false;
         const d = priorDates.get(p.invoice_id);
         return !d || !invoice.invoice_date || d < invoice.invoice_date;
       });
-      const prices = trailing.map((p: any) => Number(p.unit_price));
+      const prices = trailing.map((p) => Number(p.unit_price));
       const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null;
       const variance = prices.length > 1 ? prices.reduce((a, b) => a + (b - avg!) ** 2, 0) / (prices.length - 1) : 0;
 
       catalogByLine.set(line.line_number, {
         catalog_item_id: m.catalog_item_id,
-        canonical_name: m.canonical_name,
+        canonical_name: m.canonical_name ?? '',
         agreed_unit_price: maxPriceByItem.get(m.catalog_item_id) ?? null,
         pack_size: m.catalog_pack_size != null ? Number(m.catalog_pack_size) : null,
         pack_unit: m.catalog_pack_unit ?? null,
@@ -106,21 +145,27 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
   // ---- duplicate detection -------------------------------------------------
   let duplicateOf: { invoice_number: string; invoice_date: string; total: number } | null = null;
   if (invoice.invoice_number && invoice.supplier_id) {
-    const { data: dupes } = await svc
+    let dupQuery = svc
       .from('invoices')
       .select('invoice_number, invoice_date, total')
       .eq('restaurant_id', restaurantId)
       .eq('supplier_id', invoice.supplier_id)
       .eq('invoice_number', invoice.invoice_number)
-      .neq('id', invoiceId)
-      .order('invoice_date', { ascending: true })
-      .limit(1);
-    if (dupes?.length) duplicateOf = dupes[0] as any;
+      .neq('id', invoiceId);
+    // A live-audit (demo) upload must be checked against the SEEDED baseline,
+    // not against another judge's demo upload — otherwise the first visitor's
+    // upload hides a genuine duplicate from the next.
+    if (invoice.is_demo_upload === true) {
+      dupQuery = dupQuery.eq('is_demo_upload', false);
+    }
+    const { data: dupes } = await dupQuery.order('invoice_date', { ascending: true }).limit(1);
+    const dupe = ((dupes ?? []) as { invoice_number: string; invoice_date: string; total: number }[])[0];
+    if (dupe) duplicateOf = dupe;
   }
 
   // ---- detect --------------------------------------------------------------
   const detected = detectFlags({
-    lines: (lines ?? []) as DetectLine[],
+    lines: lines as unknown as DetectLine[],
     catalogByLine,
     duplicateOf,
     invoiceTotal: invoice.total != null ? Number(invoice.total) : null,
@@ -131,7 +176,7 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
 
   let totalAmount = 0;
   if (detected.length) {
-    const lineIdByNumber = new Map((lines ?? []).map((l: any) => [l.line_number, l.id]));
+    const lineIdByNumber = new Map<number, string>(lines.map((l) => [l.line_number, l.id]));
     const rows = detected.map((f) => ({
       restaurant_id: restaurantId,
       invoice_id: invoiceId,
@@ -148,7 +193,7 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
 
   // computed subtotal from correct arithmetic
   const computedSubtotal = r2(
-    (lines ?? []).reduce((a, l: any) => a + (l.quantity != null && l.unit_price != null ? l.quantity * l.unit_price : 0), 0),
+    lines.reduce((a, l) => a + (l.quantity != null && l.unit_price != null ? l.quantity * l.unit_price : 0), 0),
   );
   await svc
     .from('invoices')
