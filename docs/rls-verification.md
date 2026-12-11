@@ -12,6 +12,8 @@ JWT and from the anonymous publishable key.
 backend: https://blastguard.backend.amplify.app
 
 signing up two throwaway tenants…
+tenant A: b2c6d958-3db2-424c-9de6-fffe7c01687e
+tenant B: 05fd36b5-fc87-4f0a-977d-642df548dcbc
 
 ✓ tenant A reading tenant B invoice → zero rows (not an error)
 ✓ tenant A full-table scan sees only its own rows
@@ -24,8 +26,12 @@ signing up two throwaway tenants…
 ✓ anon CANNOT call internal match_lines RPC
 ✓ copilot flat view as anon → permission denied (tenant data invisible)
 ✓ copilot escaping to raw invoice_lines as anon → refused
+✓ tenant A self-seating as owner of tenant B → refused
+✓ tenant A self-seating as owner of the demo restaurant → refused
+✓ tenant A creating a demo restaurant → refused
+✓ anon demo_dataset flag_amount baseline sums to $261.27
 
-11 passed, 0 failed
+15 passed, 0 failed
 
 ✓ RLS VERIFIED — the walls are real
 ```
@@ -39,6 +45,11 @@ Two properties worth reading slowly:
   `permission denied` on every tenant table, yet reads the demo freely
   through fixed-shape SECURITY DEFINER windows — the demo is public *by
   grant design*, not by the data being public.
+- The last four checks are the privilege-escalation regressions: an
+  authenticated tenant cannot seat itself as `owner` of another tenant's
+  `restaurant_members`, cannot hijack the demo restaurant the same way, and
+  cannot create a new demo restaurant. Migration 12 tightened the bootstrap
+  policy to require proof the caller owns a non-demo restaurant.
 
 ## The copilot attack sandbox, live
 
