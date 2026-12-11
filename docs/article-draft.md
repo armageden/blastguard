@@ -22,7 +22,7 @@ The aha: **in Amplify Gen 3, the Data API already executes every query as the ca
 
 ## A tip for the community
 
-Multimodal extraction models will cheerfully "fix" your documents. When Nova 2 Lite reads an invoice whose printed extension disagrees with quantity times price, its instinct is to repair the arithmetic — but the arithmetic *is the evidence*. The fix is in the prompt and in the validation: instruct the model to transcribe, never reconcile, then verify deterministically — a plain TypeScript pass recomputes `qty × unit_price` for every line and flags any printed extension that disagrees by $0.02 or more. No re-reading, no repair; the model reads, arithmetic decides. And more broadly: everything a model produces should be treated as untrusted input to a deterministic system that can be unit-tested. My detection engine is pure arithmetic — no LLM judgment anywhere in the verdict path — and its eval harness (`npm run eval`) replays a planted corpus of twelve invoices through the same functions the server runs and verifies all five detectors: 11 planted flags, a `price_creep` positive case, and 3 tricky negatives, at 100% precision and recall with every flag exact to the cent. If you cannot benchmark it, you cannot demo it with confidence.
+Multimodal extraction models will cheerfully "fix" your documents. When Nova 2 Lite reads an invoice whose printed extension disagrees with quantity times price, its instinct is to repair the arithmetic — but the arithmetic *is the evidence*. The fix is in the prompt and in the validation: instruct the model to transcribe, never reconcile, then verify deterministically — a plain TypeScript pass recomputes `qty × unit_price` for every line and flags any printed extension that disagrees by $0.02 or more. No re-reading, no repair; the model reads, arithmetic decides. And more broadly: everything a model produces should be treated as untrusted input to a deterministic system that can be unit-tested. My detection engine is pure arithmetic — no LLM judgment anywhere in the verdict path — and its eval harness (`npm run eval`) replays a planted corpus of twelve invoices through the same functions the server runs and verifies all five detectors: 11 planted flags, 3 tricky negatives, and 2/2 detector positives — a `price_creep` case and a case-unit price hike (a $42.00/case billed against a $3.20/lb contract flags exactly $20.00) — at 100% precision and recall with every flag exact to the cent. The copilot's SQL evaluator is held to the same bar: `npm test` runs 56 copilot sandbox cases covering `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, and `GROUP BY`/`HAVING`/`ORDER BY` edge cases, and every attack shape is refused. If you cannot benchmark it, you cannot demo it with confidence.
 
 ## What I learned & would do differently
 
@@ -36,9 +36,30 @@ The buyer is specific. There are 500,000+ independent US restaurants spending $2
 
 Distribution is built in, not bolted on. Every zero-login supplier portal link (`/d/[token]`) puts BlastGuard in front of distributors and accounting teams with zero onboarding friction, and the authenticated `/app` workspace already ships the full commercial loop — contract catalog, live PDF/image upload, an inspectable `match_score` on every line, one-click dispute and share link, a hash-chained thread neither party can rewrite, and the RLS-sandboxed copilot. That is a product a restaurant can adopt on Monday, not a demo.
 
+The incumbents — MarginEdge, xtraCHEF (Toast), Ottimate — are capable but priced and deployed like ERP modules: **$250–$500/month per location** and weeks of POS and accounting integration before the first recovered dollar. BlastGuard takes the wedge they cannot: **$79–$99/month**, value in **five seconds on invoice #1**, zero POS hookup, no accounting migration, no onboarding call. The same two things that make it cheap to run make it hard to copy — a viral zero-login dispute portal that markets the product to distributors for free, and a security moat where the database itself, not a prompt, sandboxes the AI copilot under Postgres row-level security.
+
 ## Cost to run
 
-Everything sits on the Amplify free tier: hosting, the managed Postgres, and auth. Observed Amplify Gen 3 usage this month is `1.11` BCU-hours on the Basic free tier — the whole build fit inside the free allowance. The marginal cost per invoice is one Nova 2 Lite multimodal call — roughly $0.002–0.005 at current Bedrock pricing — plus negligible storage. A per-tenant daily cost ceiling lives in Postgres itself, enforced atomically by the `consume_budget` RPC (`service_role` only): 50 extractions + 150 copilot answers per restaurant per day, so a traffic spike degrades gracefully instead of becoming a bill. Total observed AWS spend during the entire build, including dozens of test extractions and copilot attacks fired at production: under one dollar.
+Everything sits on the Amplify free tier: hosting, the managed Postgres, and auth. Observed Amplify Gen 3 usage this month is `1.11` BCU-hours on the Basic free tier — the whole build fit inside the free allowance. The marginal cost per invoice is one Nova 2 Lite multimodal call — roughly $0.002–0.005 at current Bedrock pricing — plus negligible storage. A per-tenant daily cost ceiling lives in Postgres itself, enforced atomically by the `consume_budget` RPC (`service_role` only): 50 extractions + 150 copilot answers per restaurant per day, with a **global daily circuit breaker on top** (250 extractions + 800 copilot answers across *all* tenants, taken under an advisory transaction lock) so a traffic spike degrades gracefully instead of becoming a bill. Total observed AWS spend during the entire build, including dozens of test extractions and copilot attacks fired at production: under one dollar.
+
+## Built with the AWS Agent Toolkit
+
+The whole build used the toolkit's `aws-amplify` skill — installed-skills proof:
+
+```
+$ aws agent-toolkit list-installed-skills
+{
+    "skills": [
+        {
+            "agent": "Universal (Codex, Devin, Gemini CLI, OpenCode, Windsurf)",
+            "name": "aws-amplify",
+            "path": "/home/backlog/.agents/skills/aws-amplify/SKILL.md"
+        }
+    ]
+}
+```
+
+The full install transcript and the reference-by-reference usage map are in `docs/agent-toolkit-proof.md`.
 
 ## Links
 

@@ -12,8 +12,8 @@ JWT and from the anonymous publishable key.
 backend: https://blastguard.backend.amplify.app
 
 signing up two throwaway tenants…
-tenant A: b2c6d958-3db2-424c-9de6-fffe7c01687e
-tenant B: 05fd36b5-fc87-4f0a-977d-642df548dcbc
+tenant A: c860b04b-937f-4671-a819-b1a670488cde
+tenant B: f446d44b-7c2e-4293-8d11-db517c988db0
 
 ✓ tenant A reading tenant B invoice → zero rows (not an error)
 ✓ tenant A full-table scan sees only its own rows
