@@ -238,7 +238,7 @@ function CreepChart() {
           <text x={x(i)} y={y(p.price) - 8} fill={p.price > contract + 0.05 ? '#e15a4a' : '#8f8672'} fontSize="9" textAnchor="middle" fontFamily="monospace">
             ${p.price.toFixed(2)}
           </text>
-          <text x={x(i)} y={h - 0} fill="#8f8672" fontSize="8" textAnchor="middle" fontFamily="monospace" transform={`translate(0,-4)`}>
+          <text x={x(i)} y={h - 10} fill="#8f8672" fontSize="8" textAnchor="middle" fontFamily="monospace">
             {p.date}
           </text>
         </g>
