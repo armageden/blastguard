@@ -38,7 +38,13 @@ function columnName(node: AstNode): string | null {
 }
 
 function checkExpression(node: unknown, reasons: string[], aliasNames: Set<string>, depth = 0): void {
-  if (node == null || depth > 24) return;
+  if (node == null) return;
+  if (depth > 24) {
+    // Fail closed: a pathologically nested expression is rejected rather than
+    // silently passed through unchecked.
+    reasons.push('expression nesting exceeds maximum depth (24)');
+    return;
+  }
   if (Array.isArray(node)) {
     for (const n of node) checkExpression(n, reasons, aliasNames, depth + 1);
     return;

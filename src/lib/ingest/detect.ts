@@ -41,6 +41,11 @@ function severityFor(amount: number): 'low' | 'medium' | 'high' {
   return amount >= 40 ? 'high' : amount >= 10 ? 'medium' : 'low';
 }
 
+// Suppliers print the case unit a dozen ways — CASE, Case, CS, cs, CASES. All
+// of them mean a per-case line, so the case-unit arithmetic below must match
+// case-insensitively rather than on the literal 'case'.
+const isCaseUnit = (u: string | null | undefined) => /^(case|cs|cases)$/i.test(u?.trim() ?? '');
+
 /**
  * Detect every arithmetic anomaly in one invoice. Rules, in priority order:
  *
@@ -88,7 +93,7 @@ export function detectFlags(args: {
     // ---- shrinkflation ---------------------------------------------------
     if (
       ctx &&
-      line.unit === 'case' &&
+      isCaseUnit(line.unit) &&
       line.pack_size && ctx.pack_size &&
       line.pack_size < ctx.pack_size &&
       line.unit_price != null && line.quantity != null
@@ -141,7 +146,7 @@ export function detectFlags(args: {
     // per-unit price against the contract. Shrinkflation (above) already
     // handled the case where the pack size itself fell; this catches the case
     // where the pack held but the case price rose.
-    if (ctx && line.unit === 'case' && line.unit_price != null && line.quantity != null) {
+    if (ctx && isCaseUnit(line.unit) && line.unit_price != null && line.quantity != null) {
       const pack = line.pack_size ?? ctx.pack_size;
       if (pack != null && pack > 0 && ctx.agreed_unit_price != null) {
         const effectiveUnitPrice = line.unit_price / pack;
@@ -169,7 +174,7 @@ export function detectFlags(args: {
       }
     }
 
-    if (!ctx || line.unit_price == null || line.quantity == null || line.unit === 'case') continue;
+    if (!ctx || line.unit_price == null || line.quantity == null || isCaseUnit(line.unit)) continue;
 
     // ---- price vs contract -------------------------------------------------
     if (ctx.agreed_unit_price != null && line.unit_price > ctx.agreed_unit_price + 0.0001) {

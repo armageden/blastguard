@@ -1,5 +1,5 @@
 import 'server-only';
-import { generateObject } from 'ai';
+import { generateObject, NoObjectGeneratedError } from 'ai';
 import { novaLite } from '../server/bedrock';
 import { extractionSchema, EXTRACTION_PROMPT, type Extraction } from './schema';
 
@@ -21,17 +21,27 @@ export async function extractInvoice(args: {
       ? ({ type: 'file', data: bytes, mediaType: 'application/pdf' } as const)
       : ({ type: 'image', image: bytes } as const);
 
-  const { object } = await generateObject({
-    model: novaLite(),
-    schema: extractionSchema,
-    messages: [
-      {
-        role: 'user',
-        content: [{ type: 'text', text: EXTRACTION_PROMPT }, contentPart],
-      },
-    ],
-    maxRetries: 2,
-  });
+  // Nova occasionally returns a reply that does not parse into the schema
+  // (NoObjectGeneratedError). That is usually a one-off sampling miss, so retry
+  // exactly once before surfacing the failure.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { object } = await generateObject({
+        model: novaLite(),
+        schema: extractionSchema,
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: EXTRACTION_PROMPT }, contentPart],
+          },
+        ],
+        maxRetries: 2,
+      });
 
-  return object;
+      return object;
+    } catch (err) {
+      if (attempt === 0 && NoObjectGeneratedError.isInstance(err)) continue;
+      throw err;
+    }
+  }
 }

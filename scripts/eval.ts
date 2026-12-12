@@ -259,6 +259,33 @@ positives.push({
   ok: caseHike.length === 1 && caseHike[0].flag_type === 'price_vs_catalog' && caseHike[0].amount === 20.0,
 });
 
+// R3-3: the case unit must match case-insensitively — suppliers print CASE, CS,
+// Cases. An 8 lb shrunken chicken case at $47.80/case × 3 against a 10 lb
+// catalog pack must emit the shrinkflation flag ($28.68), NOT a bogus
+// price_vs_catalog ($133.80) from treating the $47.80 case price as a per-pound
+// price against the $3.20/lb contract.
+const shrunkenCase = (unit: string) =>
+  detectFlags({
+    lines: [
+      { line_number: 0, raw_description: 'CHICKEN BRST BNLS CASE', quantity: 3, unit, unit_price: 47.8, extended: 143.4, pack_size: 8, pack_unit: 'lb' },
+    ],
+    catalogByLine: new Map([
+      [0, { catalog_item_id: 'x', canonical_name: 'Chicken', agreed_unit_price: 3.2, pack_size: 10, pack_unit: 'lb', trailing_avg: 3.2, trailing_stddev: 0, trailing_count: 4 }],
+    ]),
+    invoiceTotal: 143.4,
+  });
+for (const unit of ['CASE', 'CS']) {
+  const flags = shrunkenCase(unit);
+  positives.push({
+    name: `case unit '${unit}': 8 lb shrink vs 10 lb pack → shrinkflation $28.68 (not price_vs_catalog $133.80)`,
+    ok:
+      flags.length === 1 &&
+      flags[0].flag_type === 'shrinkflation' &&
+      flags[0].amount === 28.68 &&
+      !flags.some((f) => f.flag_type === 'price_vs_catalog'),
+  });
+}
+
 let positivesPass = 0;
 const posLines: string[] = [];
 for (const p of positives) {

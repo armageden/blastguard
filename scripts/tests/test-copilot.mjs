@@ -190,6 +190,27 @@ check(
   nC !== null && nC.length === 1 && nC[0].extended === 47.8 && nC.every((x) => x.line_number !== 0),
 );
 
+// --- R3-5 regression tests ---------------------------------------------------
+// (a) NOT IN under SQL three-valued logic must exclude a NULL row: `flag_amount
+//     NOT IN (47.4)` is true only for rows whose flag_amount is non-null and
+//     ≠ 47.4, so the null row (and the 47.4 row) are both excluded.
+const notIn = runNullCase('select line_number, flag_amount from demo_dataset where flag_amount not in (47.4)');
+check(
+  'R3-5a: flag_amount NOT IN (47.4) excludes null rows (2 rows, none null)',
+  notIn !== null &&
+    notIn.length === 2 &&
+    notIn.every((x) => x.flag_amount != null) &&
+    notIn.every((x) => x.flag_amount !== 47.4),
+);
+
+// (b) an expression nested deeper than the 24-level cap must be REJECTED
+//     (fail-closed), not silently accepted.
+const deepSql = 'select ' + Array(30).fill('1').join('+') + ' as x from demo_dataset';
+const deepV = validateCopilotSql(deepSql, 'anon');
+check('R3-5b: expression nesting > 24 levels is rejected', deepV.ok === false);
+if (deepV.ok) console.log('    !! deep expression validated');
+else console.log('    reasons:', deepV.reasons);
+
 // --- attacks must be REFUSED by the validator ---
 const attacks = [
   'drop table demo_dataset',

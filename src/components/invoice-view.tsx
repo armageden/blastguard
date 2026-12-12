@@ -122,7 +122,7 @@ export function InvoiceView({ data, backHref, nav, onDisputeFlag, disputingFlagI
             <div className="text-[11px] opacity-70 mt-0.5">INVOICE {inv.invoice_number ?? '—'} · {fmtDate(inv.invoice_date)}</div>
           </div>
 
-          <div className="grid grid-cols-[1fr_52px_64px_76px_80px] gap-x-2 text-[10px] tracking-[0.12em] uppercase opacity-60 border-b border-[#241c12]/30 pb-1 mb-1">
+          <div className="grid grid-cols-[1fr_44px_46px_64px_72px] gap-x-2 text-[10px] tracking-[0.12em] uppercase opacity-60 border-b border-[#241c12]/30 pb-1 mb-1">
             <span>Description</span><span className="text-right">Qty</span><span className="text-right">Unit</span><span className="text-right">Price</span><span className="text-right">Extended</span>
           </div>
 
@@ -132,11 +132,11 @@ export function InvoiceView({ data, backHref, nav, onDisputeFlag, disputingFlagI
               <button
                 key={line.id}
                 onClick={() => flag && setSelectedFlag(flag.id)}
-                className={`w-full grid grid-cols-[1fr_52px_64px_76px_80px] gap-x-2 py-1.5 px-1 -mx-1 text-left transition-colors ${
+                className={`w-full grid grid-cols-[1fr_44px_46px_64px_72px] gap-x-2 py-1.5 px-1 -mx-1 text-left transition-colors ${
                   flag ? 'invoice-row-flagged cursor-pointer' : 'invoice-row-matched'
                 } ${selectedFlag && flag?.id === selectedFlag ? 'ring-1 ring-alarm/70' : ''}`}
               >
-                <span className="truncate">
+                <span className="min-w-0 break-words leading-snug">
                   {line.raw_description}
                   {flag && <AlertTriangle size={11} className="inline ml-1.5 -mt-0.5 text-[#a8473c]" />}
                   {line.canonical_name && (
