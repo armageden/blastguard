@@ -41,8 +41,16 @@ export async function consumeBudget(
     return { ok: false, reason: `metering unavailable (${error.code})`, used: 0, ceiling: ceiling.units };
   }
 
-  const result = (data ?? {}) as { ok?: boolean; used?: number };
+  const result = (data ?? {}) as { ok?: boolean; used?: number; ceiling?: number; scope?: string };
   if (!result.ok) {
+    if (result.scope === 'global') {
+      return {
+        ok: false,
+        reason: `global daily safety ceiling of ${result.ceiling ?? ceiling.units} ${ceiling.label} reached`,
+        used: result.used ?? 0,
+        ceiling: result.ceiling ?? ceiling.units,
+      };
+    }
     return {
       ok: false,
       reason: `daily ceiling of ${ceiling.units} ${ceiling.label} reached`,

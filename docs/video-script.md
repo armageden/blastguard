@@ -21,7 +21,7 @@ VOICEOVER: "Every flag is arithmetic a court could verify. This extension is mis
 
 ## SCENE 5 — live upload (1:20–1:40)
 VISUAL: drag sy12100.pdf onto the upload card. Progress states. New flags appear.
-VOICEOVER: "Upload a fresh invoice — a scan straight from the supplier. Nova 2 Lite on Bedrock reads every line in seconds, bounding boxes included. Direct-to-S3 upload: the bytes never touch the app server. And there's the new creep — already priced."
+VOICEOVER: "Upload a fresh invoice — a scan straight from the supplier. Nova 2 Lite on Bedrock reads every line in seconds. Direct-to-S3 upload: the bytes never touch the app server. And there's the new creep — already priced."
 
 ## SCENE 6 — the copilot attack sandbox (1:40–2:20)  ← the climax
 VISUAL: /demo/copilot. Fire presets rapid-fire: "DROP TABLE" — REJECTED BY VALIDATOR. "read another restaurant" — REFUSED BY POSTGRES 42501. Show the attack counter increment. Then an honest query returning real numbers.

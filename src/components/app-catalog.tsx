@@ -87,6 +87,7 @@ export function AppCatalog({ restaurantId }: { restaurantId: string }) {
   async function insertItem(args: {
     supplierId: string; sku: string | null; canonicalName: string;
     price: number; packSize: number | null; packUnit: string | null;
+    effectiveFrom?: string;
   }): Promise<void> {
     const { data: item, error: iErr } = await backend()
       .from('catalog_items')
@@ -102,14 +103,16 @@ export function AppCatalog({ restaurantId }: { restaurantId: string }) {
       .select('id')
       .single();
     if (iErr || !item) throw new Error(iErr?.message ?? 'could not add item');
-    const { error: pErr } = await backend().from('catalog_prices').insert({
+    const priceRow: Record<string, unknown> = {
       catalog_item_id: (item as { id: string }).id,
       restaurant_id: restaurantId,
       unit_price: args.price,
       pack_size: args.packSize,
       pack_unit: args.packUnit,
       source: 'contract',
-    });
+    };
+    if (args.effectiveFrom) priceRow.effective_from = args.effectiveFrom;
+    const { error: pErr } = await backend().from('catalog_prices').insert(priceRow);
     if (pErr) throw new Error(pErr.message);
   }
 
@@ -155,9 +158,11 @@ export function AppCatalog({ restaurantId }: { restaurantId: string }) {
     try {
       const sysco = await ensureSupplier('Sysco Heartland');
       const green = await ensureSupplier('GreenFields Produce');
-      await insertItem({ supplierId: sysco, sku: 'CHIX-BR-10', canonicalName: 'Chicken Breast Boneless Skinless', price: 3.2, packSize: 10, packUnit: 'lb' });
-      await insertItem({ supplierId: sysco, sku: 'PTOW-RL-30', canonicalName: 'Paper Towel Rolls 30ct', price: 0.95, packSize: 30, packUnit: 'ct' });
-      await insertItem({ supplierId: green, sku: 'ROME-HRT-24', canonicalName: 'Romaine Hearts 24ct', price: 1.1, packSize: 24, packUnit: 'ct' });
+      // effective_from 2026-01-01 so starter contracts cover every 2026–2027
+      // sample invoice (a restaurant onboarding today can still audit last month).
+      await insertItem({ supplierId: sysco, sku: 'CHIX-BR-10', canonicalName: 'Chicken Breast Boneless Skinless', price: 3.2, packSize: 10, packUnit: 'lb', effectiveFrom: '2026-01-01' });
+      await insertItem({ supplierId: sysco, sku: 'PTOW-RL-30', canonicalName: 'Paper Towel Rolls 30ct', price: 0.95, packSize: 30, packUnit: 'ct', effectiveFrom: '2026-01-01' });
+      await insertItem({ supplierId: green, sku: 'ROME-HRT-24', canonicalName: 'Romaine Hearts 24ct', price: 1.1, packSize: 24, packUnit: 'ct', effectiveFrom: '2026-01-01' });
       await load();
     } catch (err) {
       setError(String((err as Error)?.message ?? err));

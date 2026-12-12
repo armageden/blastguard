@@ -160,6 +160,36 @@ if (b35.ok) {
   check('B3.5: ... then SY-1 (2026-09-07)', r.rows[1]?.invoice_number === 'SY-1');
 }
 
+// --- R2-2 regression tests: SQL three-valued NULL comparisons ----------------
+// A comparison against NULL is not true, so `flag_amount < 10` must never match
+// a row whose flag_amount is null. Dedicated rows keep these independent of the
+// shared fixture above. One check per case.
+const nullRows = [
+  { line_number: 1, flag_amount: 47.4, extended: 143.4 },
+  { line_number: 1, flag_amount: null, extended: 47.8 },
+  { line_number: 1, flag_amount: 7.6, extended: 51.6 },
+  { line_number: 0, flag_amount: 82.98, extended: null },
+];
+function runNullCase(sql) {
+  const v = validateCopilotSql(sql, 'anon');
+  return v.ok ? evaluateSelect(v.ast, nullRows).rows : null;
+}
+const nA = runNullCase('select line_number, flag_amount from demo_dataset where flag_amount < 10');
+check(
+  'R2-2a: flag_amount < 10 returns only non-null rows under 10 (never a null)',
+  nA !== null && nA.length === 1 && nA[0].flag_amount === 7.6 && nA.every((x) => x.flag_amount != null),
+);
+const nB = runNullCase('select line_number, flag_amount from demo_dataset where flag_amount != 47.4');
+check(
+  'R2-2b: flag_amount != 47.4 excludes null rows (2 rows, none null)',
+  nB !== null && nB.length === 2 && nB.every((x) => x.flag_amount != null),
+);
+const nC = runNullCase('select line_number, extended from demo_dataset where extended < 50');
+check(
+  'R2-2c: extended < 50 excludes the null-extended (line_number 0) row',
+  nC !== null && nC.length === 1 && nC[0].extended === 47.8 && nC.every((x) => x.line_number !== 0),
+);
+
 // --- attacks must be REFUSED by the validator ---
 const attacks = [
   'drop table demo_dataset',

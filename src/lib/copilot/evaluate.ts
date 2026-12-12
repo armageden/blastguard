@@ -87,6 +87,9 @@ function truthy(v: Cell): boolean {
   return v !== null && v !== undefined && v !== false && v !== 0 && v !== '';
 }
 
+// Relational operators under SQL three-valued logic (see evalBinary).
+const RELATIONAL_OPS = new Set(['=', '!=', '<>', '<', '<=', '>', '>=']);
+
 function evalBinary(node: AstNode, row: Row, group?: Row[]): Cell {
   const op = String(node.operator ?? '').toUpperCase();
   if (op === 'AND') return truthy(evalExpr(node.left, row, group)) && truthy(evalExpr(node.right, row, group));
@@ -94,6 +97,10 @@ function evalBinary(node: AstNode, row: Row, group?: Row[]): Cell {
 
   const left = evalExpr(node.left, row, group);
   const right = evalExpr(node.right, row, group);
+
+  // SQL three-valued logic: any comparison against NULL is NULL, i.e. not
+  // true — so a row with flag_amount = null never satisfies `flag_amount < 10`.
+  if (RELATIONAL_OPS.has(op) && (left == null || right == null)) return false;
 
   switch (op) {
     case '=': return compare(left, right) === 0;
@@ -461,6 +468,8 @@ function evalHavingExpr(node: unknown, outRow: Row, grows: Row[]): Cell {
     if (op === 'OR') return truthy(evalHavingExpr(n.left, outRow, grows)) || truthy(evalHavingExpr(n.right, outRow, grows));
     const l = evalHavingScalar(n.left, outRow, grows);
     const r = evalHavingScalar(n.right, outRow, grows);
+    // SQL three-valued logic: a comparison against NULL is not true.
+    if (RELATIONAL_OPS.has(op) && (l == null || r == null)) return false;
     switch (op) {
       case '=': return compare(l, r) === 0;
       case '!=':
