@@ -39,6 +39,8 @@ LLMs write bad joins. The view pre-joins invoice + lines + supplier + flags into
 
 `dispute_responses.response_hash` is not trusted from the client. A `BEFORE INSERT` trigger, `private.hash_chain_dispute_response()` (`SECURITY DEFINER`, empty `search_path`, revoked from `public`/`anon`/`authenticated`), looks up the prior response on the dispute and computes the authoritative SHA-256 chain hash over `dispute_id : prev_hash : body`. The `supplier_respond` RPC ignores any caller-supplied hash and lets the trigger stamp it, so neither side can rewrite the thread.
 
+One honesty note: the two genesis supplier replies in the demo seed predate the migration-12 trigger and carry illustrative (not trigger-computed) hashes; every real portal or restaurant response written since the trigger exists is SHA-256-chained by the database itself, with the hash truncated to 128 bits.
+
 ## The cost ceiling: `consume_budget`
 
 AI spend per restaurant per day is metered through the `consume_budget` RPC — a single atomic Postgres function that reads the current usage, checks the ceiling, and upserts the increment in one statement, so two concurrent callers can never both pass on the same final unit. It is `revoke`d from `public`/`anon`/`authenticated` and granted **only to `service_role`**, so a compromised session has no path to reset or bypass its own meter. On top of the per-restaurant ceiling it enforces a **global daily circuit breaker** across all restaurants (extract 250, copilot 800, default 500), taken under an advisory transaction lock so concurrent sign-ups cannot race past it — a Bedrock-spend backstop that holds even when every individual tenant is still under its own ceiling.

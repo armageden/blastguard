@@ -211,6 +211,35 @@ check('R3-5b: expression nesting > 24 levels is rejected', deepV.ok === false);
 if (deepV.ok) console.log('    !! deep expression validated');
 else console.log('    reasons:', deepV.reasons);
 
+// --- R4-2 regression tests: IN-list NULL three-valued logic ------------------
+// A NULL on the LEFT of IN is never true, so NULL rows are never counted. A
+// NULL in the list itself is harmless: compare(x, null) never returns 0, so it
+// matches nothing without poisoning the other values.
+const inRows = [
+  { line_number: 0, flag_amount: 47.4, extended: 143.4 },
+  { line_number: 1, flag_amount: 47.4, extended: 100.0 },
+  { line_number: 2, flag_amount: null, extended: 47.8 },
+  { line_number: 3, flag_amount: 7.6, extended: 51.6 },
+  { line_number: 4, extended: null },
+  { line_number: 5, extended: 50 },
+];
+function runInCase(sql) {
+  const v = validateCopilotSql(sql, 'anon');
+  return v.ok ? evaluateSelect(v.ast, inRows).rows : null;
+}
+const inA = runInCase('select count(*) as n from demo_dataset where flag_amount in (47.4, null)');
+check('R4-2a: flag_amount IN (47.4, NULL) counts only the 2 non-null 47.4 rows', inA !== null && inA[0]?.n === 2);
+const inB = runInCase('select line_number, flag_amount from demo_dataset where flag_amount in (47.4)');
+check(
+  'R4-2b: flag_amount IN (47.4) still matches both $47.40 rows',
+  inB !== null && inB.length === 2 && inB.every((x) => x.flag_amount === 47.4),
+);
+const inC = runInCase('select line_number, extended from demo_dataset where extended in (50)');
+check(
+  'R4-2c: extended IN (50) never matches extended:null rows',
+  inC !== null && inC.length === 1 && inC[0].extended === 50 && inC.every((x) => x.extended != null),
+);
+
 // --- attacks must be REFUSED by the validator ---
 const attacks = [
   'drop table demo_dataset',

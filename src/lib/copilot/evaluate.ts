@@ -118,7 +118,14 @@ function evalBinary(node: AstNode, row: Row, group?: Row[]): Cell {
       return left != null && !likeToRegex(String(right ?? ''), op === 'NOT ILIKE').test(String(left));
     case 'IS': return right == null ? left == null : left === right;
     case 'IS NOT': return right == null ? left != null : left !== right;
-    case 'IN': return Array.isArray(right) ? right.some((r) => compare(left, r) === 0) : false;
+    case 'IN': {
+      // SQL three-valued logic: `x IN (...)` is never true when x is NULL — a
+      // NULL-left row must not be counted. The list itself needs no poisoning:
+      // compare(nonNull, null) never returns 0, so a NULL in the list matches
+      // nothing, and a NULL left is short-circuited here.
+      if (left == null) return false;
+      return Array.isArray(right) ? right.some((r) => compare(left, r) === 0) : false;
+    }
     case 'NOT IN': {
       // SQL three-valued logic: `x NOT IN (...)` is never true when x is NULL,
       // and is never true when the list contains a NULL (x NOT IN (a, NULL) is
