@@ -10,6 +10,38 @@
 
 Independent restaurants run on margins so thin that a 3% leak in food cost is the difference between a good year and a closed sign. I built **BlastGuard** to close that leak, and I built it on AWS Amplify's new Gen 3 platform. You upload an invoice — a PDF or a phone photo of a paper bill — and within seconds you get every anomaly priced to the cent, with the evidence to dispute it: which line, what the contract price was, what the trailing average was, exactly how many dollars. Disputes bundle into evidence packets a supplier can open through a zero-login link that can read exactly one dispute and nothing else.
 
+### What it looks like
+
+![BlastGuard demo dashboard — $261.27 recoverable across 11 flags, with the chicken price-creep chart](screenshots/dashboard.png)
+
+*The demo dashboard: **$261.27** recoverable across 11 flags, and the price-creep chart that makes a 3% leak visible.*
+
+![Invoice SY-11402 — printed lines matched to the contract catalog with an inspectable score, and a $53.80 evidence rail](screenshots/invoice-evidence.png)
+
+*Invoice evidence: each printed line matched to the contract catalog (91% here), with the exact recoverable amount and the evidence to dispute it.*
+
+![The public copilot attack sandbox — validation, Postgres RLS, and the audit ledger](screenshots/copilot-sandbox.png)
+
+*The copilot attack sandbox: preset injections you can fire at production and watch die — first at the validator, then at Postgres itself.*
+
+And the shape of the whole thing:
+
+```
+phone / scanner ──presigned PUT──▶ S3 "evidence" bucket (bytes never touch app compute)
+                                        │
+                                        ▼
+                              Nova 2 Lite (Amazon Bedrock) — structured lines, math left unrepaired
+                                        │
+                                        ▼
+   Next.js 16 on AWS Amplify Gen 3 ──▶ deterministic reconciler (pure TS, eval-tested)
+        │                                   │
+        │                                   ▼
+        │                      Postgres: flags · disputes · hash-chained supplier portal ·
+        │                      RLS on every tenant table · consume_budget daily ceiling
+        ▼
+   copilot: validated SQL ──▶ Amplify Data API AS THE CALLER ──▶ Postgres RLS decides the rows
+```
+
 ## The problem, and why it matters
 
 The leak is not exotic. Supplier prices creep upward a nickel at a time; cases quietly shrink from 10 lb to 8 lb at the same case price; invoices arrive twice and get paid twice; and the printed arithmetic is occasionally wrong — always in the supplier's favor, because errors that lose the supplier money get caught by their own billing system. A 90-seat restaurant might spend $300,000 a year with suppliers and reconcile essentially none of it, because reconciliation is tedious and the owner is also the chef, the HR department, and the plumber. BlastGuard's twelve-invoice demo dataset finds $261.27 of recoverable leakage on $1,415.13 of spend — the kind of number that stays invisible until someone adds it up.
@@ -22,7 +54,17 @@ The aha: **in Amplify Gen 3, the Data API already executes every query as the ca
 
 ## A tip for the community
 
-Multimodal extraction models will cheerfully "fix" your documents. When Nova 2 Lite reads an invoice whose printed extension disagrees with quantity times price, its instinct is to repair the arithmetic — but the arithmetic *is the evidence*. The fix is in the prompt and in the validation: instruct the model to transcribe, never reconcile, then verify deterministically — a plain TypeScript pass recomputes `qty × unit_price` for every line and flags any printed extension that disagrees by $0.02 or more. No re-reading, no repair; the model reads, arithmetic decides. And more broadly: everything a model produces should be treated as untrusted input to a deterministic system that can be unit-tested. My detection engine is pure arithmetic — no LLM judgment anywhere in the verdict path — and its eval harness (`npm run eval`) replays a planted corpus of twelve invoices through the same functions the server runs and verifies all five detectors: 11 planted flags, 3 tricky negatives, and 2/2 detector positives — a `price_creep` case and a case-unit price hike (a $42.00/case billed against a $3.20/lb contract flags exactly $20.00) — at 100% precision and recall with every flag exact to the cent. The copilot's SQL evaluator is held to the same bar: `npm test` runs 56 copilot sandbox cases covering `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, and `GROUP BY`/`HAVING`/`ORDER BY` edge cases, and every attack shape is refused. If you cannot benchmark it, you cannot demo it with confidence.
+Multimodal extraction models will cheerfully "fix" your documents. When Nova 2 Lite reads an invoice whose printed extension disagrees with quantity times price, its instinct is to repair the arithmetic — but the arithmetic *is the evidence*. The fix is in the prompt and in the validation: instruct the model to transcribe, never reconcile, then verify deterministically — a plain TypeScript pass recomputes `qty × unit_price` for every line and flags any printed extension that disagrees by $0.02 or more. No re-reading, no repair; the model reads, arithmetic decides. And more broadly: everything a model produces should be treated as untrusted input to a deterministic system that can be unit-tested. My detection engine is pure arithmetic — no LLM judgment anywhere in the verdict path — and its eval harness (`npm run eval`) replays a planted corpus of twelve invoices through the same functions the server runs and verifies all five detectors: 11 planted flags, 3 tricky negatives, and 2/2 detector positives — a `price_creep` case and a case-unit price hike (a $42.00/case billed against a $3.20/lb contract flags exactly $20.00) — at 100% precision and recall with every flag exact to the cent. The copilot's SQL evaluator is held to the same bar: `npm test` runs 59 copilot sandbox cases covering `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, SQL three-valued `NULL` comparisons, and `GROUP BY`/`HAVING`/`ORDER BY` edge cases, and every attack shape is refused. If you cannot benchmark it, you cannot demo it with confidence.
+
+## Live stress test on a 16-line scanned invoice
+
+I wanted one honest number that wasn't the curated demo. So I built a realistic Sysco invoice — 16 cluttered lines, food-service abbreviations, a catch-weight `24.38 lb` quantity — rendered it to a slightly rotated, subtly noisy JPEG photo, and uploaded it through the **real production path** (`/api/invoices/presign` → S3 → `/api/invoices`) in a throwaway authenticated account, never the demo.
+
+Observed, verbatim: Nova 2 Lite returned **16 of 16 lines in 11.4 s** wall-clock at 98% extraction confidence. The deterministic reconciler flagged exactly the three planted anomalies and nothing else — an over-contract chicken line ($3.60/lb vs a $3.20/lb contract, **$10.00**), a case that shrank from 10 lb to 8 lb at the same $40.00 case price (**$16.00** shrinkflation), and a printed extension of $29.40 that should have been 24 × $1.10 = $26.40 (**$3.00** math error). That is **$29.00 recoverable, 3 true positives, 0 false positives, 0 false negatives**, every dollar exact. Match scores were inspectable per line (chicken 100%, the 8 lb case 66%, romaine 100%, paper towels 88%); the other twelve lines were intentionally unmatched — the starter catalog covers only those four SKUs, and unmatched lines stay silent by design. One honesty note: a couple of early attempts returned *"no object generated"* before a clean retry — a small multimodal model is not a deterministic parser, which is exactly why extraction is retried and the verdict path never trusts the model.
+
+![Live 16-line scanned invoice in the authenticated /app workspace — 16 extracted lines, 3 exact flags, $29.00 recoverable](screenshots/app-workspace.png)
+
+*The real authenticated workspace after the stress-test upload: 16 extracted lines, three flags at $10.00 + $16.00 + $3.00 = $29.00, each with its printed evidence.*
 
 ## What I learned & would do differently
 
@@ -40,7 +82,7 @@ The incumbents — MarginEdge, xtraCHEF (Toast), Ottimate — are capable but pr
 
 ## Cost to run
 
-Everything sits on the Amplify free tier: hosting, the managed Postgres, and auth. Observed Amplify Gen 3 usage this month is `1.11` BCU-hours on the Basic free tier — the whole build fit inside the free allowance. The marginal cost per invoice is one Nova 2 Lite multimodal call — roughly $0.002–0.005 at current Bedrock pricing — plus negligible storage. A per-tenant daily cost ceiling lives in Postgres itself, enforced atomically by the `consume_budget` RPC (`service_role` only): 50 extractions + 150 copilot answers per restaurant per day, with a **global daily circuit breaker on top** (250 extractions + 800 copilot answers across *all* tenants, taken under an advisory transaction lock) so a traffic spike degrades gracefully instead of becoming a bill. Total observed AWS spend during the entire build, including dozens of test extractions and copilot attacks fired at production: under one dollar.
+Everything sits on the Amplify free tier: hosting, the managed Postgres, and auth. Observed Amplify Gen 3 usage this month is `1.86` BCU-hours on the Basic free tier — the whole build fit inside the free allowance. The marginal cost per invoice is one Nova 2 Lite multimodal call — roughly $0.002–0.005 at current Bedrock pricing — plus negligible storage. A per-tenant daily cost ceiling lives in Postgres itself, enforced atomically by the `consume_budget` RPC (`service_role` only): 50 extractions + 150 copilot answers per restaurant per day, with a **global daily circuit breaker on top** (250 extractions + 800 copilot answers across *all* tenants, taken under an advisory transaction lock) so a traffic spike degrades gracefully instead of becoming a bill. Total observed AWS spend during the entire build, including dozens of test extractions and copilot attacks fired at production: under one dollar.
 
 ## Built with the AWS Agent Toolkit
 
