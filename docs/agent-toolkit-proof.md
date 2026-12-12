@@ -43,7 +43,7 @@ The shipped stack is inspectable through the Amplify Gen 3 integration list:
 - **Amazon S3** — the `evidence` bucket, added as a first-party Gen 3 storage integration; invoices upload straight to it via presigned URLs.
 - **Amazon Bedrock** — the `nova` integration, `--arn`-pinned to the `us.amazon.nova-2-lite-v1:0` inference profile so extraction runs on the intended multimodal model.
 - **AWS WAF** — the managed rule set is enabled on the Amplify distribution.
-- **Amplify usage** — `1.11` BCU-hours consumed this month on the Amplify Basic (free) tier, comfortably inside the free allowance.
+- **Amplify usage** — `1.86` BCU-hours consumed this month on the Amplify Basic (free) tier, comfortably inside the free allowance.
 
 ## How it was used in this build
 

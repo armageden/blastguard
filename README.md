@@ -50,6 +50,10 @@ Each leak is small. Stacked across a year they are the margin. In BlastGuard's d
 
 ![The copilot attack sandbox at /demo/copilot](docs/screenshots/copilot-sandbox.png)
 
+**Live 16-line scan (authenticated `/app`)** — a noisy, slightly rotated 16-line supplier photo through the real upload path: 16/16 lines extracted in 11.4 s, 3/3 planted anomalies flagged for **$29.00** exact, 0 false positives:
+
+![Live 16-line scanned invoice in the authenticated /app workspace: 16 extracted lines, 3 exact flags, $29.00 recoverable](docs/screenshots/app-workspace.png)
+
 ## The copilot the database sandboxes
 
 Most AI copilots sit in front of a database with a service credential and a system prompt that says "please don't look at other tenants." **The prompt is not a wall.** BlastGuard inverts the architecture:
