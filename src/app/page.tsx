@@ -27,8 +27,8 @@ export default function Landing() {
             <span className="text-ember"> You just can&apos;t see it yet.</span>
           </h1>
           <p className="mt-6 text-lg text-bone-dim max-w-xl leading-relaxed rise-in rise-in-2">
-            Price creep, shrinkflation, duplicate invoices, quiet arithmetic errors — independent restaurants lose
-            3–5% of food cost to them every year. BlastGuard reads every invoice, proves every anomaly down to the
+            Price creep, shrinkflation, duplicate invoices, quiet arithmetic errors — invoice audits put the leak at
+            1–1.5% of invoice dollars every year. BlastGuard reads every invoice, proves every anomaly down to the
             printed line, and drafts the dispute that gets the money back.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-4 rise-in rise-in-3">
