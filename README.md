@@ -85,7 +85,7 @@ detector positives: 2/2 fired
 
 The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires two detector positives on its own synthetic lines: the `price_creep` detector (a 12% jump, z=6, $12.00 exactly) and a **case-unit price hike** — a 10 lb chicken case billed at $42.00/case ($4.20/lb effective) against a $3.20/lb contract must flag `price_vs_catalog` for exactly $20.00 on 2 cases, even though the pack size never changed. It also checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
 
-The copilot SQL sandbox is separately verified — `npm test` runs 56 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
+The copilot SQL sandbox is separately verified — `npm test` runs 59 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
 
 And the walls themselves — `npm run verify:rls` against the live backend runs 15 checks: it signs up two throwaway tenants, plants rows, and asserts cross-tenant reads return zero rows, cross-tenant writes are refused, anon reads are permission-denied, copilot-shaped attack queries die at Postgres, a self-seating privilege-escalation into another tenant's `restaurant_members` is refused, and forging a demo restaurant is refused. *(Output refreshed after each deploy; see `docs/rls-verification.md`.)*
 
@@ -148,7 +148,7 @@ docs/                  architecture, security model, verification outputs
 ```bash
 npm install
 npm run dev        # local Next.js — the demo shell renders without a backend
-npm test           # copilot sandbox: 56 cases
+npm test           # copilot sandbox: 59 cases
 npm run eval       # detection benchmark: must print EVAL PASS
 npm run gen:seed   # regenerate the demo seed migration (never hand-edit it)
 ```

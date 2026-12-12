@@ -207,15 +207,15 @@ function CreepChart() {
   ];
   const max = 6.2;
   const contract = 3.2;
-  const w = 560, h = 180, pad = 8;
-  const x = (i: number) => pad + (i / (points.length - 1)) * (w - pad * 2);
-  const y = (p: number) => h - pad - (p / max) * (h - pad * 2);
+  const w = 560, h = 180, padX = 32, padY = 18;
+  const x = (i: number) => padX + (i / (points.length - 1)) * (w - padX * 2);
+  const y = (p: number) => h - padY - (p / max) * (h - padY * 2);
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="w-full">
       {/* contract band */}
-      <line x1={pad} x2={w - pad} y1={y(contract)} y2={y(contract)} stroke="#82b07c" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
-      <text x={w - pad} y={y(contract) - 5} fill="#82b07c" fontSize="9" textAnchor="end" fontFamily="monospace">CONTRACT $3.20</text>
+      <line x1={padX} x2={w - padX} y1={y(contract)} y2={y(contract)} stroke="#82b07c" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
+      <text x={w - padX} y={y(contract) - 5} fill="#82b07c" fontSize="9" textAnchor="end" fontFamily="monospace">CONTRACT $3.20</text>
       {/* price path */}
       <path
         d={points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(i)} ${y(p.price)}`).join(' ')}

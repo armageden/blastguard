@@ -87,33 +87,35 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
     const priceRows: PriceRow[] = itemIds.length
       ? ((await svc.from('catalog_prices').select('catalog_item_id, unit_price, effective_from, effective_to').in('catalog_item_id', itemIds)).data ?? []) as PriceRow[]
       : [];
-    // Prefer the contract price that was actually in force on the invoice
-    // date; a price negotiated later must not retroactively excuse an earlier
-    // overcharge (nor a lapsed one hide it). Fall back to all rows for that
-    // item when no row is date-active.
+    // The contract price is the row in force on the invoice date, preferring
+    // the latest effective_from among active rows (matching the /app catalog
+    // UI). If nothing is active yet, fall back only to open-ended rows
+    // (effective_to is null), earliest first, so a restaurant that onboards
+    // contracts today can still audit last month's invoices. If every row has
+    // explicitly lapsed (effective_to < invoice date), leave the item unpriced
+    // so price_creep runs instead of enforcing a dead contract.
     const invoiceDate = invoice.invoice_date;
     const isActive = (p: PriceRow) =>
       !invoiceDate ||
       ((p.effective_from == null || p.effective_from <= invoiceDate) &&
         (p.effective_to == null || p.effective_to >= invoiceDate));
     const allByItem = new Map<string, PriceRow[]>();
-    const activeByItem = new Map<string, PriceRow[]>();
     const pushRow = (m: Map<string, PriceRow[]>, p: PriceRow) => {
       const arr = m.get(p.catalog_item_id);
       if (arr) arr.push(p);
       else m.set(p.catalog_item_id, [p]);
     };
-    for (const p of priceRows) {
-      pushRow(allByItem, p);
-      if (isActive(p)) pushRow(activeByItem, p);
-    }
-    const maxPriceByItem = new Map<string, number>();
+    for (const p of priceRows) pushRow(allByItem, p);
+    const agreedPriceByItem = new Map<string, number>();
     for (const [itemId, allRows] of allByItem) {
-      const active = activeByItem.get(itemId);
-      const chosen = active && active.length ? active : allRows;
-      let cur = maxPriceByItem.get(itemId) ?? 0;
-      for (const p of chosen) if (p.unit_price > cur) cur = p.unit_price;
-      maxPriceByItem.set(itemId, cur);
+      const active = allRows.filter(isActive);
+      const openEnded = allRows.filter((p) => p.effective_to == null);
+      const chosen = active.length
+        ? active.reduce((a, b) => ((b.effective_from ?? '') > (a.effective_from ?? '') ? b : a))
+        : openEnded.length
+          ? openEnded.reduce((a, b) => ((b.effective_from ?? '') < (a.effective_from ?? '') ? b : a))
+          : null;
+      if (chosen) agreedPriceByItem.set(itemId, chosen.unit_price);
     }
 
     // trailing stats per matched item: every earlier invoice line for it
@@ -155,7 +157,7 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
       catalogByLine.set(line.line_number, {
         catalog_item_id: m.catalog_item_id,
         canonical_name: m.canonical_name ?? '',
-        agreed_unit_price: maxPriceByItem.get(m.catalog_item_id) ?? null,
+        agreed_unit_price: agreedPriceByItem.get(m.catalog_item_id) ?? null,
         pack_size: m.catalog_pack_size != null ? Number(m.catalog_pack_size) : null,
         pack_unit: m.catalog_pack_unit ?? null,
         trailing_avg: avg != null ? r2(avg) : null,
