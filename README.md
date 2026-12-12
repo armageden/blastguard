@@ -50,9 +50,9 @@ Each leak is small. Stacked across a year they are the margin. In BlastGuard's d
 
 ![The copilot attack sandbox at /demo/copilot](docs/screenshots/copilot-sandbox.png)
 
-**Live 16-line scan (authenticated `/app`)** — a noisy, slightly rotated 16-line supplier photo through the real upload path: 16/16 lines extracted in 11.4 s, 3/3 planted anomalies flagged for **$29.00** exact, 0 false positives:
+**Live 16-line scan (authenticated `/app`)** — a noisy, slightly rotated 16-line supplier photo through the real upload path: 16/16 lines extracted in 9.9 s, the one planted math error flagged for exactly **$3.00** (printed subtotal $647.55 vs recomputed $644.55), 0 false positives across the other 15 clean lines:
 
-![Live 16-line scanned invoice in the authenticated /app workspace: 16 extracted lines, 3 exact flags, $29.00 recoverable](docs/screenshots/app-workspace.png)
+![Live 16-line scanned invoice in the authenticated /app workspace: 16 extracted lines, one exact $3.00 math flag, visible per-line match scores](docs/screenshots/app-workspace.png)
 
 ## The copilot the database sandboxes
 
