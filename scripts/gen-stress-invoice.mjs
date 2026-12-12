@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generates the 16-line rotated/noisy Sysco "#10" invoice JPEG used in the
+// Generates the 16-line rotated/noisy Heartland Broadline "#10" invoice JPEG used in the
 // Batch-10 live stress test (docs/article-draft.md → "Live stress test on a
 // 16-line scanned invoice"). Committed so the artifact is reproducible.
 //
@@ -72,7 +72,7 @@ const t = (x, y, s, o = {}) =>
 
 const parts = [];
 parts.push(`<rect width="${W}" height="${H}" fill="#fcfaf4"/>`);
-parts.push(t(M, 92, 'SYSCO HEARTLAND', { size: 32, bold: true }));
+parts.push(t(M, 92, 'HEARTLAND BROADLINE', { size: 32, bold: true }));
 parts.push(t(M, 126, '4400 Distribution Way, Kansas City, KS 66106', { size: 18, fill: '#3c3832' }));
 parts.push(t(M, 152, 'REMIT TO: same as above    TERMS: NET 30', { size: 18, fill: '#3c3832' }));
 parts.push(`<line x1="${M}" y1="176" x2="${W - M}" y2="176" stroke="#141210" stroke-width="3"/>`);
@@ -111,7 +111,7 @@ y += 40;
 parts.push(t(X_PRICE, y, 'TOTAL DUE', { size: 24, bold: true, end: true }));
 parts.push(t(X_EXT, y, `$${money(total)}`, { size: 24, bold: true, end: true }));
 y += 64;
-parts.push(t(M, y, 'Thank you for your business. Questions to accounts@sysco.example.com', { size: 16, fill: '#46423c' }));
+parts.push(t(M, y, 'Thank you for your business. Questions to accounts@heartland-broadline.example.com', { size: 16, fill: '#46423c' }));
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">` +
   `<g font-family="Liberation Mono, DejaVu Sans Mono, monospace">${parts.join('')}</g></svg>`;

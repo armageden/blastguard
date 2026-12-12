@@ -7,6 +7,8 @@
 //   3. anon (publishable key only) cannot read any tenant table at all
 //   4. anon CAN read the fixed-shape demo windows — and nothing else
 //   5. a copilot-shaped attack query (cross-tenant SELECT) dies at Postgres
+//   6. a tenant cannot attach flags/dispute_responses to another tenant's
+//      dispute through a forged FK (migration-14 regression, portal untouched)
 //
 // Usage: npm run verify:rls
 // Env:   AMPLIFY_BACKEND_URL, AMPLIFY_BACKEND_PUBLISHABLE_KEY
@@ -14,6 +16,7 @@
 // The output of this script is pasted unedited into the README.
 
 import { createClient } from '@aws-amplifygen3/backend-client-js';
+import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 
 const url = process.env.AMPLIFY_BACKEND_URL;
 const key = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY;
@@ -174,6 +177,111 @@ async function main() {
     Math.abs(datasetSum - 261.27) < 0.01,
     `sum=$${datasetSum.toFixed(2)}`,
   );
+
+  // ---- 8. cross-tenant FK exploit (migration 14) --------------------------------
+  // Before migration 14 the insert policies on flags / dispute_responses only
+  // proved restaurant_id membership, so tenant A could attach a row to tenant B's
+  // dispute from its OWN restaurant — and the row appeared inside B's supplier
+  // portal (actor='restaurant' impersonation). Migration 14 adds same-restaurant
+  // FK checks to every WITH CHECK and scopes supplier_portal's child queries by
+  // restaurant. This test reproduces the exploit and asserts it now fails.
+  process.env.AWS_REGION = process.env.AWS_REGION ?? 'us-east-1';
+  const service = createClient(backendUrl, { awsCredentialsProvider: fromNodeProviderChain() });
+
+  // attacker (A) owns a supplier + invoice it may legally write
+  const { data: supA } = await tenantA
+    .from('suppliers')
+    .insert({ restaurant_id: restA, name: 'Alpha Probe Supplier', normalized_name: 'alpha probe supplier' })
+    .select()
+    .single();
+  const { data: invA } = await tenantA
+    .from('invoices')
+    .insert({ restaurant_id: restA, supplier_id: supA.id, invoice_number: 'ALPHA-1', total: 1 })
+    .select()
+    .single();
+
+  // victim (B) owns a flag + dispute on its invoice
+  const { data: disputeB, error: disputeErr } = await tenantB
+    .from('disputes')
+    .insert({ restaurant_id: restB, supplier_id: supB.id, title: 'Beta Probe Dispute', claim_total: 123.45, status: 'sent' })
+    .select()
+    .single();
+  if (disputeErr) throw new Error(`dispute: ${disputeErr.message}`);
+  const { error: victimFlagErr } = await tenantB.from('flags').insert({
+    restaurant_id: restB,
+    invoice_id: invB.id,
+    dispute_id: disputeB.id,
+    flag_type: 'price_creep',
+    amount: 123.45,
+    evidence: { summary: 'victim-flag' },
+    status: 'disputed',
+  });
+  if (victimFlagErr) throw new Error(`victim flag: ${victimFlagErr.message}`);
+
+  // share_links has no insert grant for authenticated/anon; service role is the
+  // ONLY setup path (the app itself mints these server-side).
+  const { data: linkB, error: linkErr } = await service
+    .from('share_links')
+    .insert({
+      dispute_id: disputeB.id,
+      restaurant_id: restB,
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    })
+    .select()
+    .single();
+  if (linkErr) throw new Error(`share_link: ${linkErr.message}`);
+  const token = linkB.token as string;
+
+  // attacker reads the PUBLIC portal as anon and learns the victim dispute id
+  type Portal = { valid?: boolean; dispute?: { id?: string }; flags?: unknown[]; responses?: unknown[] };
+  const portalBefore = await anon.rpc('supplier_portal', { p_token: token });
+  const before = portalBefore.data as Portal | null;
+  check(
+    'attacker (anon) reads the public portal and learns dispute.id',
+    !portalBefore.error && before?.valid === true && before?.dispute?.id === disputeB.id,
+  );
+  const flagsBefore = (before?.flags ?? []).length;
+  const responsesBefore = (before?.responses ?? []).length;
+
+  // exploit attempt 1: flag under A's restaurant but B's dispute
+  const attackFlag = await tenantA.from('flags').insert({
+    restaurant_id: restA,
+    invoice_id: invA.id,
+    dispute_id: disputeB.id,
+    flag_type: 'price_creep',
+    amount: 999,
+    evidence: { summary: 'injected by attacker' },
+    status: 'disputed',
+  });
+  check(
+    'attacker inserting a flag onto the victim dispute → refused',
+    !!attackFlag.error,
+    attackFlag.error ? undefined : 'NO ERROR — CROSS-TENANT FLAG INSERT SUCCEEDED',
+  );
+
+  // exploit attempt 2: response impersonating the restaurant on B's dispute
+  const attackResp = await tenantA.from('dispute_responses').insert({
+    restaurant_id: restA,
+    actor: 'restaurant',
+    dispute_id: disputeB.id,
+    body: 'injected impersonation',
+  });
+  check(
+    'attacker inserting a dispute_response onto the victim dispute → refused',
+    !!attackResp.error,
+    attackResp.error ? undefined : 'NO ERROR — CROSS-TENANT RESPONSE INSERT SUCCEEDED',
+  );
+
+  // the victim's portal must be byte-unchanged in shape after the attempts
+  const portalAfter = await anon.rpc('supplier_portal', { p_token: token });
+  const after = portalAfter.data as Portal | null;
+  check('victim portal flag count unchanged after attack attempts', (after?.flags ?? []).length === flagsBefore);
+  check('victim portal response count unchanged after attack attempts', (after?.responses ?? []).length === responsesBefore);
+
+  // cleanup: victim deletes its dispute (cascades responses + share link), attacker removes its rows
+  await tenantB.from('disputes').delete().eq('id', disputeB.id);
+  await tenantA.from('invoices').delete().eq('id', invA.id);
+  await tenantA.from('suppliers').delete().eq('id', supA.id);
 
   // ---- report --------------------------------------------------------------------
   console.log(`\n${passed} passed, ${failed} failed`);

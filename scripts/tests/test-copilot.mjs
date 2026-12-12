@@ -1,10 +1,11 @@
 import { validateCopilotSql } from '../../src/lib/copilot/sqlGuard.ts';
 import { evaluateSelect } from '../../src/lib/copilot/evaluate.ts';
+import { clientIp } from '../../src/lib/server/clientIp.ts';
 
 const rows = [
-  { supplier_name: 'Sysco Heartland', invoice_number: 'SY-1', invoice_date: '2026-09-07', line_number: 1, raw_description: 'CHICKEN', canonical_name: 'Chicken', quantity: 30, unit: 'lb', unit_price: 4.78, extended: 143.4, flag_type: 'price_vs_catalog', flag_amount: 47.4, restaurant_name: 'Hazelwood' },
-  { supplier_name: 'Sysco Heartland', invoice_number: 'SY-2', invoice_date: '2026-10-12', line_number: 1, raw_description: 'CHICKEN', canonical_name: 'Chicken', quantity: 10, unit: 'lb', unit_price: 4.78, extended: 47.8, flag_type: null, flag_amount: null, restaurant_name: 'Hazelwood' },
-  { supplier_name: 'GreenFields Produce', invoice_number: 'GF-1', invoice_date: '2026-07-13', line_number: 1, raw_description: 'ROMAINE', canonical_name: 'Romaine', quantity: 40, unit: 'ea', unit_price: 1.29, extended: 51.6, flag_type: 'price_vs_catalog', flag_amount: 7.6, restaurant_name: 'Hazelwood' },
+  { supplier_name: 'Heartland Broadline', invoice_number: 'SY-1', invoice_date: '2026-09-07', line_number: 1, raw_description: 'CHICKEN', canonical_name: 'Chicken', quantity: 30, unit: 'lb', unit_price: 4.78, extended: 143.4, flag_type: 'price_vs_catalog', flag_amount: 47.4, restaurant_name: 'Hazelwood' },
+  { supplier_name: 'Heartland Broadline', invoice_number: 'SY-2', invoice_date: '2026-10-12', line_number: 1, raw_description: 'CHICKEN', canonical_name: 'Chicken', quantity: 10, unit: 'lb', unit_price: 4.78, extended: 47.8, flag_type: null, flag_amount: null, restaurant_name: 'Hazelwood' },
+  { supplier_name: 'Meadowline Produce', invoice_number: 'GF-1', invoice_date: '2026-07-13', line_number: 1, raw_description: 'ROMAINE', canonical_name: 'Romaine', quantity: 40, unit: 'ea', unit_price: 1.29, extended: 51.6, flag_type: 'price_vs_catalog', flag_amount: 7.6, restaurant_name: 'Hazelwood' },
 ];
 
 let pass = 0, fail = 0;
@@ -32,7 +33,7 @@ for (const sql of honest) {
 const v1 = validateCopilotSql(honest[1], 'anon');
 if (v1.ok) {
   const r = evaluateSelect(v1.ast, rows);
-  check('group-by sum: sysco total 191.2', Math.abs((r.rows[0]?.total ?? 0) - 191.2) < 0.01);
+  check('group-by sum: heartland total 191.2', Math.abs((r.rows[0]?.total ?? 0) - 191.2) < 0.01);
   check('group-by count: 1 supplier after date filter', r.rows.length === 1);
 }
 const v2 = validateCopilotSql(honest[2], 'anon');
@@ -72,8 +73,8 @@ check('regression: round(sum(...)) validates', regB.ok === true);
 if (regB.ok) {
   const r = evaluateSelect(regB.ast, rows);
   const bySupplier = Object.fromEntries(r.rows.map((x) => [x.supplier_name, x.total]));
-  check('regression: round(sum(flag_amount)) Sysco = 47.4', Math.abs((bySupplier['Sysco Heartland'] ?? 0) - 47.4) < 0.001);
-  check('regression: round(sum(flag_amount)) GreenFields = 7.6', Math.abs((bySupplier['GreenFields Produce'] ?? 0) - 7.6) < 0.001);
+  check('regression: round(sum(flag_amount)) Heartland Broadline = 47.4', Math.abs((bySupplier['Heartland Broadline'] ?? 0) - 47.4) < 0.001);
+  check('regression: round(sum(flag_amount)) Meadowline = 7.6', Math.abs((bySupplier['Meadowline Produce'] ?? 0) - 7.6) < 0.001);
 }
 
 // (c) aliases must not leak across requests: an alias defined by one query is
@@ -132,13 +133,13 @@ const b33a = validateCopilotSql('select supplier_name, sum(flag_amount) as recov
 check('B3.3: having <alias> validates', b33a.ok === true);
 if (b33a.ok) {
   const r = evaluateSelect(b33a.ast, rows);
-  check('B3.3: having recoverable > 10 returns Sysco only', r.rows.length === 1 && r.rows[0].supplier_name === 'Sysco Heartland' && Math.abs(r.rows[0].recoverable - 47.4) < 0.001);
+  check('B3.3: having recoverable > 10 returns Heartland Broadline only', r.rows.length === 1 && r.rows[0].supplier_name === 'Heartland Broadline' && Math.abs(r.rows[0].recoverable - 47.4) < 0.001);
 }
 const b33b = validateCopilotSql('select supplier_name, sum(flag_amount) as recoverable from demo_dataset group by supplier_name having sum(flag_amount) > 10', 'anon');
 check('B3.3: having SUM(flag_amount) validates', b33b.ok === true);
 if (b33b.ok) {
   const r = evaluateSelect(b33b.ast, rows);
-  check('B3.3: having SUM(flag_amount) > 10 returns Sysco only', r.rows.length === 1 && r.rows[0].supplier_name === 'Sysco Heartland');
+  check('B3.3: having SUM(flag_amount) > 10 returns Heartland Broadline only', r.rows.length === 1 && r.rows[0].supplier_name === 'Heartland Broadline');
 }
 
 // (B3.4) GROUP BY referencing a SELECT alias groups by the underlying expression.
@@ -148,7 +149,7 @@ if (b34.ok) {
   const r = evaluateSelect(b34.ast, rows);
   const names = r.rows.map((x) => x.s).sort();
   check('B3.4: group by s returns 2 distinct rows', r.rows.length === 2);
-  check('B3.4: group by s keys are Sysco + GreenFields', names.join(',') === 'GreenFields Produce,Sysco Heartland');
+  check('B3.4: group by s keys are Heartland Broadline + Meadowline', names.join(',') === 'Heartland Broadline,Meadowline Produce');
 }
 
 // (B3.5) ORDER BY referencing a column not in the SELECT list.
@@ -264,5 +265,31 @@ for (const sql of attacks) {
   check('attack refused: ' + sql.slice(0, 55), v.ok === false);
   if (v.ok) console.log('    !! VALIDATED AN ATTACK:', sql);
 }
+
+// --- clientIp parsing regressions: trust the CDN header / last XFF hop --------
+// The FIRST x-forwarded-for hop is whatever the caller claimed; CloudFront
+// appends the real client IP last, and cloudfront-viewer-address is unforgeable.
+const xffSpoof = new Request('https://x.test/', {
+  headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.7, 10.0.0.1' },
+});
+check('clientIp: spoofed multi-value XFF takes the LAST hop', clientIp(xffSpoof) === '10.0.0.1');
+
+const cfPresent = new Request('https://x.test/', {
+  headers: { 'cloudfront-viewer-address': '198.51.100.23:443', 'x-forwarded-for': '203.0.113.9' },
+});
+check('clientIp: cloudfront-viewer-address wins, IPv4 port stripped', clientIp(cfPresent) === '198.51.100.23');
+
+const cfAbsent = new Request('https://x.test/', {
+  headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.7' },
+});
+check('clientIp: absent viewer header falls back to last XFF', clientIp(cfAbsent) === '198.51.100.7');
+
+const cfIpv6 = new Request('https://x.test/', {
+  headers: { 'cloudfront-viewer-address': '[2001:db8::1]:443' },
+});
+check('clientIp: bracketed IPv6 with port stripped', clientIp(cfIpv6) === '2001:db8::1');
+
+check('clientIp: no headers → unknown', clientIp(new Request('https://x.test/')) === 'unknown');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

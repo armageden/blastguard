@@ -12,12 +12,9 @@ const windows = new Map<string, number[]>();
 
 const SWEEP_THRESHOLD = 5000;
 
-/** First hop of x-forwarded-for, or 'unknown' when the header is absent. */
-export function clientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  const first = forwarded?.split(',')[0]?.trim();
-  return first || 'unknown';
-}
+// clientIp lives in its own pure module (no `server-only` marker) so it can be
+// unit-tested; re-exported here so every caller keeps a single import site.
+export { clientIp } from './clientIp';
 
 /**
  * Consume one hit against `key`. Returns ok=false once `limit` hits have landed

@@ -30,8 +30,11 @@ push(``);
 
 for (const s of suppliers) {
   supplierIds[s.key] = uid();
+  // contact_email derives from the fictional display name, never the internal
+  // key, so no generated string carries a real third-party trademark.
+  const emailSlug = norm(s.name).replace(/ /g, '-');
   push(`insert into public.suppliers (id, restaurant_id, name, normalized_name, contact_email) values`);
-  push(`('${supplierIds[s.key]}', '${DEMO_RESTAURANT_ID}', '${esc(s.name)}', '${esc(norm(s.name))}', 'accounts@${s.key}.example.com');`);
+  push(`('${supplierIds[s.key]}', '${DEMO_RESTAURANT_ID}', '${esc(s.name)}', '${esc(norm(s.name))}', 'accounts@${emailSlug}.example.com');`);
 }
 push(``);
 
@@ -186,7 +189,7 @@ for (const f of flags) {
 push(``);
 
 // ---- disputes ---------------------------------------------------------------
-// D1: the Sysco chicken creep claim — resolved, money recovered.
+// D1: the Heartland Broadline chicken creep claim — resolved, money recovered.
 const creepKeys = [
   ['sy10820', 'price_vs_catalog', 0], ['sy11045', 'price_vs_catalog', 0],
   ['sy11230', 'price_vs_catalog', 0], ['sy11402', 'price_vs_catalog', 0],
@@ -196,7 +199,7 @@ const d1Flags = creepKeys.map(([k, t, l]) => flags.find((f) => f.invoiceKey === 
 const d1Total = r2(d1Flags.reduce((a, f) => a + f.amount, 0));
 const d1 = uid();
 push(`insert into public.disputes (id, restaurant_id, supplier_id, title, status, claim_total, recovered_amount, supplier_message, created_at) values`);
-push(`('${d1}', '${DEMO_RESTAURANT_ID}', '${supplierIds.sysco}', 'Chicken breast billed above contracted $3.20/lb since Jul 27', 'resolved', ${money(d1Total)}, ${money(d1Total)}, 'Itemized overcharge across five invoices, with the contract price, the billed price, and the invoice evidence for each line.', '2026-10-20T14:03:00Z');`);
+push(`('${d1}', '${DEMO_RESTAURANT_ID}', '${supplierIds.heartland}', 'Chicken breast billed above contracted $3.20/lb since Jul 27', 'resolved', ${money(d1Total)}, ${money(d1Total)}, 'Itemized overcharge across five invoices, with the contract price, the billed price, and the invoice evidence for each line.', '2026-10-20T14:03:00Z');`);
 for (const f of d1Flags) {
   const fid = flagIds[`${f.invoiceKey}:${f.type}:${f.lineIndex}`];
   push(`update public.flags set dispute_id = '${d1}', status = 'recovered' where id = '${fid}';`);
@@ -208,7 +211,7 @@ const dupFlag = flags.find((f) => f.invoiceKey === 'sy11551');
 const d2 = uid();
 const d2Token = 'd3b0c1ab-1ab2-4c3d-9e4f-5a6b7c8d9e0f';
 push(`insert into public.disputes (id, restaurant_id, supplier_id, title, status, claim_total, supplier_message, created_at) values`);
-push(`('${d2}', '${DEMO_RESTAURANT_ID}', '${supplierIds.sysco}', 'Duplicate billing of invoice SY-11550', 'sent', ${money(dupFlag.amount)}, 'Invoice SY-11550 was billed twice — once on Oct 12 and again on Oct 19 with identical lines and totals. We are withholding the duplicate payment pending credit memo.', '2026-11-02T09:31:00Z');`);
+push(`('${d2}', '${DEMO_RESTAURANT_ID}', '${supplierIds.heartland}', 'Duplicate billing of invoice SY-11550', 'sent', ${money(dupFlag.amount)}, 'Invoice SY-11550 was billed twice — once on Oct 12 and again on Oct 19 with identical lines and totals. We are withholding the duplicate payment pending credit memo.', '2026-11-02T09:31:00Z');`);
 push(`update public.flags set dispute_id = '${d2}', status = 'disputed' where id = '${flagIds['sy11551:duplicate_invoice:null']}';`);
 push(`insert into public.share_links (token, dispute_id, restaurant_id, expires_at, created_at) values`);
 push(`('${d2Token}', '${d2}', '${DEMO_RESTAURANT_ID}', '2027-03-31T23:59:59Z', '2026-11-02T09:31:00Z');`);
@@ -219,7 +222,7 @@ const mathFlag = flags.find((f) => f.invoiceKey === 'sy11402' && f.type === 'mat
 const d3 = uid();
 const d3Token = 'aa109823-ffff-4a1b-8c2d-3e4f5a6b7c8d';
 push(`insert into public.disputes (id, restaurant_id, supplier_id, title, status, claim_total, supplier_message, created_at) values`);
-push(`('${d3}', '${DEMO_RESTAURANT_ID}', '${supplierIds.sysco}', 'Arithmetic error on invoice SY-11402', 'acknowledged', ${money(mathFlag.amount)}, 'Line 2 prints $34.90 for 30 rolls at $0.95 — the correct extension is $28.50.', '2026-11-05T16:44:00Z');`);
+push(`('${d3}', '${DEMO_RESTAURANT_ID}', '${supplierIds.heartland}', 'Arithmetic error on invoice SY-11402', 'acknowledged', ${money(mathFlag.amount)}, 'Line 2 prints $34.90 for 30 rolls at $0.95 — the correct extension is $28.50.', '2026-11-05T16:44:00Z');`);
 push(`update public.flags set dispute_id = '${d3}', status = 'disputed' where id = '${flagIds['sy11402:math_error:1']}';`);
 push(`insert into public.share_links (token, dispute_id, restaurant_id, expires_at, created_at) values`);
 push(`('${d3Token}', '${d3}', '${DEMO_RESTAURANT_ID}', '2027-03-31T23:59:59Z', '2026-11-05T16:44:00Z');`);
@@ -268,7 +271,20 @@ push(`('${DEMO_RESTAURANT_ID}', 'copilot', 'query_executed', 'copilot', null, '{
 push(`('${DEMO_RESTAURANT_ID}', 'supplier', 'portal_response', 'dispute', '${d1}', '{"hash": "8f3a91c2d4e5f60718293a4b5c6d7e8f"}'::jsonb, '2026-10-24T11:20:00Z'),`);
 push(`('${DEMO_RESTAURANT_ID}', 'service', 'reconcile_completed', 'invoice', '${invoiceIds.sy11230}', '{"flags_created": 1}'::jsonb, '2026-09-07T08:00:11Z');`);
 
-writeFileSync(new URL('../migrations/20261211000700_07_demo_seed.sql', import.meta.url), out.join('\n') + '\n');
+// Migration 07 is FROZEN: it is applied to the deployed backends, which reject
+// any edited already-applied file with checksum_mismatch at deploy time. The
+// supplier rename therefore lives in migration 15 (which converges fresh and
+// existing backends alike), not in a regenerated 07. This script still encodes
+// how the seed world is built, but overwriting the frozen file is a deploy-
+// breaking act — so it refuses unless you pass --force AND know the file has
+// never been applied to the backend you are about to deploy.
+const target = new URL('../migrations/20261211000700_07_demo_seed.sql', import.meta.url);
+if (!process.argv.includes('--force')) {
+  console.error('REFUSED: migration 07 is frozen (applied to production; editing it fails deploys with checksum_mismatch).');
+  console.error('Supplier renames live in migration 15. Re-run with --force only for a backend that has never applied 07.');
+  process.exit(1);
+}
+writeFileSync(target, out.join('\n') + '\n');
 
 console.log('seed written.');
 console.log(`invoices: ${computed.length}, lines: ${computed.reduce((a, i) => a + i.lines.length, 0)}, flags: ${flags.length}`);

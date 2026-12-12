@@ -156,12 +156,12 @@ export function AppCatalog({ restaurantId }: { restaurantId: string }) {
     setBusy(true);
     setError(null);
     try {
-      const sysco = await ensureSupplier('Sysco Heartland');
-      const green = await ensureSupplier('GreenFields Produce');
+      const heartland = await ensureSupplier('Heartland Broadline');
+      const green = await ensureSupplier('Meadowline Produce');
       // effective_from 2026-01-01 so starter contracts cover every 2026–2027
       // sample invoice (a restaurant onboarding today can still audit last month).
-      await insertItem({ supplierId: sysco, sku: 'CHIX-BR-10', canonicalName: 'Chicken Breast Boneless Skinless', price: 3.2, packSize: 10, packUnit: 'lb', effectiveFrom: '2026-01-01' });
-      await insertItem({ supplierId: sysco, sku: 'PTOW-RL-30', canonicalName: 'Paper Towel Rolls 30ct', price: 0.95, packSize: 30, packUnit: 'ct', effectiveFrom: '2026-01-01' });
+      await insertItem({ supplierId: heartland, sku: 'CHIX-BR-10', canonicalName: 'Chicken Breast Boneless Skinless', price: 3.2, packSize: 10, packUnit: 'lb', effectiveFrom: '2026-01-01' });
+      await insertItem({ supplierId: heartland, sku: 'PTOW-RL-30', canonicalName: 'Paper Towel Rolls 30ct', price: 0.95, packSize: 30, packUnit: 'ct', effectiveFrom: '2026-01-01' });
       await insertItem({ supplierId: green, sku: 'ROME-HRT-24', canonicalName: 'Romaine Hearts 24ct', price: 1.1, packSize: 24, packUnit: 'ct', effectiveFrom: '2026-01-01' });
       await load();
     } catch (err) {
@@ -204,7 +204,7 @@ export function AppCatalog({ restaurantId }: { restaurantId: string }) {
               className="inline-flex items-center gap-2 bg-ember text-ink font-medium px-4 py-2 rounded-sm hover:bg-ember-hot transition-colors disabled:opacity-40 text-sm"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              Load starter contract catalog (Sysco + GreenFields)
+              Load starter contract catalog (Heartland Broadline + Meadowline)
             </button>
           )}
         </div>
@@ -259,7 +259,7 @@ export function AppCatalog({ restaurantId }: { restaurantId: string }) {
             <input
               value={supplierName}
               onChange={(e) => setSupplierName(e.target.value)}
-              placeholder="Sysco Heartland"
+              placeholder="Heartland Broadline"
               className="mt-1 w-full bg-ink border border-line rounded-sm px-3 py-2 text-sm text-bone placeholder:text-bone-faint focus:outline-none focus:border-ember/60"
             />
           </label>

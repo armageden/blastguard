@@ -1,6 +1,6 @@
 import 'server-only';
 import { serviceClient } from '../server/amplify';
-import { detectFlags, type CatalogContext, type DetectLine } from './detect';
+import { detectFlags, isDuplicateTotalMatch, type CatalogContext, type DetectLine } from './detect';
 import { audit } from '../server/audit';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -168,6 +168,11 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
   }
 
   // ---- duplicate detection -------------------------------------------------
+  // A duplicate is the SAME supplier + invoice number AND the same total (to the
+  // cent). Same number with a different total is suspicious — but calling it a
+  // duplicate would book a dollar amount the restaurant does not actually owe
+  // twice, and the "same $X total" evidence would be false. Mismatched totals
+  // therefore produce no duplicate flag.
   let duplicateOf: { invoice_number: string; invoice_date: string; total: number } | null = null;
   if (invoice.invoice_number && invoice.supplier_id) {
     let dupQuery = svc
@@ -183,9 +188,12 @@ export async function reconcileInvoice(invoiceId: string): Promise<{ flags: numb
     if (invoice.is_demo_upload === true) {
       dupQuery = dupQuery.eq('is_demo_upload', false);
     }
-    const { data: dupes } = await dupQuery.order('invoice_date', { ascending: true }).limit(1);
-    const dupe = ((dupes ?? []) as { invoice_number: string; invoice_date: string; total: number }[])[0];
-    if (dupe) duplicateOf = dupe;
+    const { data: dupes } = await dupQuery.order('invoice_date', { ascending: true });
+    const currentTotal = invoice.total != null ? Number(invoice.total) : null;
+    const dupe = ((dupes ?? []) as { invoice_number: string; invoice_date: string; total: number | null }[]).find((d) =>
+      isDuplicateTotalMatch(currentTotal, d.total),
+    );
+    if (dupe) duplicateOf = { invoice_number: dupe.invoice_number, invoice_date: dupe.invoice_date, total: Number(dupe.total) };
   }
 
   // ---- detect --------------------------------------------------------------

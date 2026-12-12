@@ -7,7 +7,7 @@
 //
 // Exit code is non-zero if precision, recall or dollar accuracy regress.
 
-import { detectFlags, type CatalogContext, type DetectLine } from '../src/lib/ingest/detect';
+import { detectFlags, isDuplicateTotalMatch, type CatalogContext, type DetectLine } from '../src/lib/ingest/detect';
 import { invoices, catalog, expectations, TAX_RATE } from '../eval/demo-dataset.mjs';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -81,10 +81,12 @@ for (const inv of sorted) {
   });
 
   const { total } = invoiceTotals(inv);
-  // NOTE: a genuine duplicate check is supplier+number in history, independent
-  // of the dataset's duplicateOf marker — compute it honestly:
+  // NOTE: a genuine duplicate check is supplier+number in history AND the same
+  // total to the cent — exactly what reconcileInvoice applies. Same number with
+  // a different total is not a duplicate (it would book a false recovery).
   const dupKey = `${inv.supplier}:${inv.number}`;
-  const realDup = seenInvoiceKeys.has(dupKey) ? seenInvoiceKeys.get(dupKey) : null;
+  const prior = seenInvoiceKeys.get(dupKey);
+  const realDup = prior && isDuplicateTotalMatch(total, prior.total) ? prior : null;
 
   const detected = detectFlags({
     lines,
@@ -285,6 +287,83 @@ for (const unit of ['CASE', 'CS']) {
       !flags.some((f) => f.flag_type === 'price_vs_catalog'),
   });
 }
+
+// BUG 1 regression: a math error is directional. An UNDERCHARGE (printed <
+// computed) is not recoverable money — amount must be 0 and evidence must say
+// "undercharged". An overcharge stays recoverable and says "overcharged".
+const undercharged = detectFlags({
+  lines: [{ line_number: 0, raw_description: 'UNDERCHARGE PROBE', quantity: 10, unit: 'ea', unit_price: 2.0, extended: 15.0 }],
+  catalogByLine: new Map(),
+  invoiceTotal: 15,
+});
+positives.push({
+  name: 'math_error: undercharge (printed $15 < 10×$2=$20) → amount $0, "undercharged", not recoverable',
+  ok:
+    undercharged.length === 1 &&
+    undercharged[0].flag_type === 'math_error' &&
+    undercharged[0].amount === 0 &&
+    /undercharged/i.test(String(undercharged[0].evidence.summary)),
+});
+const overcharged = detectFlags({
+  lines: [{ line_number: 0, raw_description: 'OVERCHARGE PROBE', quantity: 10, unit: 'ea', unit_price: 2.0, extended: 25.0 }],
+  catalogByLine: new Map(),
+  invoiceTotal: 25,
+});
+positives.push({
+  name: 'math_error: overcharge (printed $25 > 10×$2=$20) → recoverable $5.00, "overcharged"',
+  ok:
+    overcharged.length === 1 &&
+    overcharged[0].flag_type === 'math_error' &&
+    overcharged[0].amount === 5 &&
+    /overcharged/i.test(String(overcharged[0].evidence.summary)),
+});
+
+// BUG 2 regression: same supplier + invoice number with a DIFFERENT total is not
+// a duplicate. reconcileInvoice (mirrored here) only sets duplicateOf when the
+// totals agree within $0.02, so the detector stays silent.
+const dupPrior = { invoice_number: 'SY-90001', invoice_date: '2026-01-01', total: 100.0 };
+const totalMismatch = !isDuplicateTotalMatch(140.0, dupPrior.total);
+const mismatchFlags = detectFlags({
+  lines: [{ line_number: 0, raw_description: 'MISMATCH PROBE', quantity: 1, unit: 'ea', unit_price: 140, extended: 140 }],
+  catalogByLine: new Map(),
+  duplicateOf: totalMismatch ? null : dupPrior,
+  invoiceTotal: 140,
+});
+positives.push({
+  name: 'duplicate: same invoice number, DIFFERENT total ($140 vs $100) → no duplicate flag',
+  ok: totalMismatch && mismatchFlags.length === 0,
+});
+positives.push({
+  name: 'duplicate: total match is cent-tolerant (within $0.02 only)',
+  ok: isDuplicateTotalMatch(100.0, 100.02) === true && isDuplicateTotalMatch(100.0, 100.03) === false,
+});
+
+// BUG 3 regression: unit normalization. A per-EA line against a per-LB contract
+// is provably incomparable → skipped, never a false verdict.
+const incompatibleUnit = detectFlags({
+  lines: [{ line_number: 0, raw_description: 'EA VS LB', quantity: 5, unit: 'ea', unit_price: 10, extended: 50 }],
+  catalogByLine: new Map([
+    [0, { catalog_item_id: 'x', canonical_name: 'X', agreed_unit_price: 3.2, pack_size: 10, pack_unit: 'lb', trailing_avg: null, trailing_stddev: null, trailing_count: 0 }],
+  ]),
+  invoiceTotal: 50,
+});
+positives.push({
+  name: 'unit mismatch: per-EA line vs per-LB contract → skipped (no price_vs_catalog)',
+  ok: incompatibleUnit.length === 0,
+});
+// Same dimension, different unit: 16 oz @ $0.30 (= $4.80) against $3.20/lb
+// (= $0.20/oz) is a $1.60 overcharge — converted, not compared raw.
+const convertibleUnit = detectFlags({
+  lines: [{ line_number: 0, raw_description: 'OZ VS LB', quantity: 16, unit: 'oz', unit_price: 0.3, extended: 4.8 }],
+  catalogByLine: new Map([
+    [0, { catalog_item_id: 'x', canonical_name: 'X', agreed_unit_price: 3.2, pack_size: 10, pack_unit: 'lb', trailing_avg: null, trailing_stddev: null, trailing_count: 0 }],
+  ]),
+  invoiceTotal: 4.8,
+});
+positives.push({
+  name: 'unit conversion: 16 oz @ $0.30 vs $3.20/lb → price_vs_catalog $1.60',
+  ok: convertibleUnit.length === 1 && convertibleUnit[0].flag_type === 'price_vs_catalog' && convertibleUnit[0].amount === 1.6,
+});
 
 let positivesPass = 0;
 const posLines: string[] = [];

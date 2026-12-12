@@ -14,7 +14,7 @@ function s3() {
  * Normalize a supplier name for matching: lowercase, punctuation to spaces,
  * drop legal/generic suffixes (inc, llc, corp, foods, distribution, …), and
  * collapse whitespace. Both sides of every comparison go through this, so
- * "Sysco Heartland Foods Inc." and "sysco heartland" agree.
+ * "Heartland Broadline Foods Inc." and "heartland broadline" agree.
  */
 function normalizeSupplierName(name: string): string {
   return name

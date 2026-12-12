@@ -1,6 +1,6 @@
 # BlastGuard
 
-**Independent restaurants lose 3–5% of food cost to supplier price-creep, shrinkflation, duplicate invoices, and arithmetic errors printed right on the bill.** BlastGuard reads their invoices with a multimodal AI, reconciles every line against contract prices and statistical history with arithmetic a court could verify, and turns the findings into evidence-backed supplier disputes — inside a security model where **the database itself sandboxes the AI copilot**.
+**Independent restaurants typically lose roughly 1–1.5% of invoice dollars — not the 3–5% vendor marketing claims — to supplier price-creep, shrinkflation, duplicate invoices, and arithmetic errors printed right on the bill.** BlastGuard reads their invoices with a multimodal AI, reconciles every line against contract prices and statistical history with arithmetic a court could verify, and turns the findings into evidence-backed supplier disputes — inside a security model where **the database itself sandboxes the AI copilot**.
 
 Built for the **AWS Amplify your Ideas Competition** (`#commercial-potential`) with the AWS Agent Toolkit `aws-amplify` skill.
 
@@ -31,8 +31,8 @@ Each leak is small. Stacked across a year they are the margin. In BlastGuard's d
 
 ## Commercial Potential & Unit Economics
 
-- **The buyer:** 500,000+ independent US restaurants spending **$250k–$400k/yr** on food suppliers — too small for $350–$600/mo enterprise restaurant ERPs, and bleeding **3–5% ($9,000–$15,000/yr)** to unchecked price creep, shrinkflation, duplicates, and line-extension math errors.
-- **AI COGS:** a typical restaurant uploads ~40 supplier invoices/month; at ~**$0.002–$0.005** per Nova 2 Lite multimodal call (**5.3 s** observed live, end-to-end on production), marginal AI cost is **~$0.20 per restaurant per month**.
+- **The buyer:** 500,000+ independent US restaurants spending **$250k–$400k/yr** on food suppliers — too small for $350–$600/mo enterprise restaurant ERPs, and exposed to a leak that invoice audits typically size at **~1–1.5% of invoice dollars** (3–5% is the upper-end vendor claim) from unchecked price creep, shrinkflation, duplicates, and line-extension math errors.
+- **AI COGS:** a typical restaurant uploads ~40 supplier invoices/month; at ~**$0.002–$0.005** per Nova 2 Lite multimodal call (**5.3 s** observed live, end-to-end on production), marginal AI cost is **~$0.08–$0.20 per restaurant per month**.
 - **Pricing & margin:** at **$79–$99/month per location**, BlastGuard clears **>98% gross margin** and pays for itself on the first caught overcharge.
 - **Built-in distribution & the full loop:** every zero-login supplier portal link puts BlastGuard in front of distributors and accounting teams with no onboarding friction, and the authenticated `/app` workspace already ships the complete commercial loop — contract catalog, live PDF/image upload, inspectable `match_score` on every line, one-click dispute & share link, a hash-chained thread, and the RLS-sandboxed copilot.
 
@@ -83,13 +83,13 @@ precision       : 100.0%  (11 true / 0 false positives)
 recall          : 100.0%  (0 missed)
 dollar accuracy : EXACT — every flag to the cent
 tricky negatives: 3/3 silent
-detector positives: 2/2 fired
+detector positives: 10/10 fired
 ✓ EVAL PASS — detection is exact on the planted corpus
 ```
 
-The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires four detector positives on its own synthetic lines: the `price_creep` detector (a 12% jump, z=6, $12.00 exactly), a **case-unit price hike** — a 10 lb chicken case billed at $42.00/case ($4.20/lb effective) against a $3.20/lb contract must flag `price_vs_catalog` for exactly $20.00 on 2 cases, even though the pack size never changed — and case-insensitive `CASE`/`CS` shrinkflation on an 8 lb pack (each must flag exactly $28.68, never a bogus per-pound `price_vs_catalog`). It also checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
+The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires ten detector positives on its own synthetic lines: the `price_creep` detector (a 12% jump, z=6, $12.00 exactly), a **case-unit price hike** — a 10 lb chicken case billed at $42.00/case ($4.20/lb effective) against a $3.20/lb contract must flag `price_vs_catalog` for exactly $20.00 on 2 cases, even though the pack size never changed — and case-insensitive `CASE`/`CS` shrinkflation on an 8 lb pack (each must flag exactly $28.68, never a bogus per-pound `price_vs_catalog`); plus directional math-error cases (an undercharge must be $0, an overcharge recoverable), duplicate-invoice total-match cases, and unit-mismatch/conversion cases. It also checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
 
-The copilot SQL sandbox is separately verified — `npm test` runs 64 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
+The copilot SQL sandbox is separately verified — `npm test` runs 69 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
 
 And the walls themselves — `npm run verify:rls` against the live backend runs 15 checks: it signs up two throwaway tenants, plants rows, and asserts cross-tenant reads return zero rows, cross-tenant writes are refused, anon reads are permission-denied, copilot-shaped attack queries die at Postgres, a self-seating privilege-escalation into another tenant's `restaurant_members` is refused, and forging a demo restaurant is refused. *(Output refreshed after each deploy; see `docs/rls-verification.md`.)*
 
@@ -140,7 +140,7 @@ src/lib/ingest/        extraction + deterministic detection core (the eval tests
 src/lib/copilot/       SQL sandbox: validator, in-memory evaluator, executor
 src/app/               Next.js 16 — landing, demo, attack sandbox, portal, auth'd app
 scripts/eval.ts        quantitative detection benchmark (npm run eval)
-scripts/tests/         64-case copilot sandbox suite (npm test)
+scripts/tests/         69-case copilot sandbox suite (npm test)
 scripts/verify-rls.ts  live-database isolation proof (npm run verify:rls)
 scripts/gen-demo-seed.mjs    deterministic demo dataset → migration generator
 eval/demo-dataset.mjs        canonical dataset: single source of truth
@@ -152,7 +152,7 @@ docs/                  architecture, security model, verification outputs
 ```bash
 npm install
 npm run dev        # local Next.js — the demo shell renders without a backend
-npm test           # copilot sandbox: 64 cases
+npm test           # copilot sandbox: 69 cases
 npm run eval       # detection benchmark: must print EVAL PASS
 npm run gen:seed   # regenerate the demo seed migration (never hand-edit it)
 ```

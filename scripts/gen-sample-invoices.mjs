@@ -10,7 +10,7 @@ import PDFDocument from 'pdfkit';
 const samples = [
   {
     key: 'sy12100',
-    supplier: 'Sysco Heartland',
+    supplier: 'Heartland Broadline',
     address: '4400 Distribution Way, Kansas City, KS 66106',
     billTo: 'Hazelwood Kitchen & Bar, 812 Hazelwood Ave',
     number: 'SY-12100',
@@ -23,7 +23,7 @@ const samples = [
   },
   {
     key: 'gf2401',
-    supplier: 'GreenFields Produce',
+    supplier: 'Meadowline Produce',
     address: '88 Growers Row, Salinas, CA 93901',
     billTo: 'Hazelwood Kitchen & Bar, 812 Hazelwood Ave',
     number: 'GF-2401',

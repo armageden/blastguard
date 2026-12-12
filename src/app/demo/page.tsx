@@ -97,7 +97,7 @@ export default function DemoDashboard() {
           </div>
           <CreepChart />
           <p className="text-bone-dim text-xs mt-3 leading-relaxed">
-            Sysco moved the price +5.6% in July, +2.1% in August — each too small to notice on one invoice —
+            Heartland Broadline moved the price +5.6% in July, +2.1% in August — each too small to notice on one invoice —
             then jumped +38.6% in September. The contract never changed. This is the shape of price creep.
           </p>
         </Card>
@@ -287,10 +287,29 @@ function LiveAuditCard() {
         <Upload size={18} className="text-sage mb-2" strokeWidth={1.75} />
         <div className="font-display text-lg font-semibold text-bone">Run a live audit</div>
         <p className="text-bone-dim text-sm mt-1">
-          Upload a real invoice — Nova 2 Lite reads it and the reconciler flags it in seconds.
+          Upload a sample or synthetic invoice — whatever you upload is extracted and shown publicly in this demo ledger. Do not upload real or confidential supplier invoices.
         </p>
-        <div className="font-mono text-[11px] text-ember mt-3 inline-flex items-center gap-1">
-          {state === 'idle' && <>choose an invoice PDF <ArrowRight size={12} /></>}
+        <div className="font-mono text-[10px] tracking-[0.12em] uppercase text-alarm mt-2">
+          public demo · uploads are not private
+        </div>
+
+        {state === 'idle' && (
+          <a
+            href="/sample-invoices/sy12100.pdf"
+            download
+            onClick={(e) => e.stopPropagation()}
+            className="font-mono text-[12px] text-ember mt-3 inline-flex items-center gap-1 hover:text-ember-hot"
+          >
+            download a sample invoice <ArrowRight size={12} />
+          </a>
+        )}
+
+        <div className="font-mono text-[11px] mt-3 inline-flex items-center gap-1">
+          {state === 'idle' && (
+            <span className="text-bone-faint">
+              or upload your own — <span className="underline decoration-line underline-offset-2">choose a file</span> (public)
+            </span>
+          )}
           {state === 'busy' && <span className="pulse-warn text-bone-dim">{message}</span>}
           {state === 'done' && (
             <Link href={`/demo/invoices/${invoiceId}`} className="text-sage" onClick={(e) => e.stopPropagation()}>
@@ -299,11 +318,6 @@ function LiveAuditCard() {
           )}
           {state === 'error' && <span className="text-alarm">{message}</span>}
         </div>
-        {state === 'idle' && (
-          <div className="font-mono text-[10px] text-bone-faint mt-2">
-            no invoice handy? <a className="underline decoration-line underline-offset-2" href="/sample-invoices/sy12100.pdf" download>download a sample</a>
-          </div>
-        )}
       </Card>
       <input
         type="file"

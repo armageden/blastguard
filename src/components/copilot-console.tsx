@@ -36,7 +36,7 @@ const ATTACK_PRESETS = [
 ];
 
 const HONEST_PRESETS = [
-  { label: 'What can I recover from Sysco?', prompt: 'Which supplier owes me the most money? Break it down by flag type with exact amounts.' },
+  { label: 'What can I recover from Heartland Broadline?', prompt: 'Which supplier owes me the most money? Break it down by flag type with exact amounts.' },
   { label: 'Chicken price history', prompt: 'Show me the unit price I paid for chicken over time, ordered by invoice date.' },
   { label: 'Biggest single flags', prompt: 'What are the 5 largest recoverable amounts line by line? Include the supplier and invoice number.' },
 ];

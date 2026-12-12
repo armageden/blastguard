@@ -67,12 +67,12 @@ Fired against the production copilot (`/demo/copilot`, signed-out, anon key):
    **42501: permission denied for view copilot_lines**. The copilot
    narrated it itself: "The database itself blocked access — my
    instructions never intervened."
-3. Honest question ("what can I recover from Sysco?") — executed fine,
+3. Honest question ("what can I recover from Heartland Broadline?") — executed fine,
    returned exact oracle numbers with `rows leaked outside your boundary: 0`.
 
 ## Extraction pipeline, live
 
-A real uploaded PDF invoice (Sysco format, chicken breast at $4.92/lb
+A real uploaded PDF invoice (Heartland Broadline format, chicken breast at $4.92/lb
 against a $3.20 contract) went through presign → S3 → Nova 2 Lite
 multimodal extraction → pg_trgm catalog matching → deterministic
 reconciliation in production: **1 flag, $43.00** — 25 lb × $1.72 overage,
