@@ -87,9 +87,9 @@ detector positives: 2/2 fired
 ✓ EVAL PASS — detection is exact on the planted corpus
 ```
 
-The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires two detector positives on its own synthetic lines: the `price_creep` detector (a 12% jump, z=6, $12.00 exactly) and a **case-unit price hike** — a 10 lb chicken case billed at $42.00/case ($4.20/lb effective) against a $3.20/lb contract must flag `price_vs_catalog` for exactly $20.00 on 2 cases, even though the pack size never changed. It also checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
+The tricky negatives matter as much as the positives: a clean invoice at contract prices, a sub-threshold 3.9% wiggle, and a price *drop* must all stay silent, because false positives burn supplier trust. The eval also fires four detector positives on its own synthetic lines: the `price_creep` detector (a 12% jump, z=6, $12.00 exactly), a **case-unit price hike** — a 10 lb chicken case billed at $42.00/case ($4.20/lb effective) against a $3.20/lb contract must flag `price_vs_catalog` for exactly $20.00 on 2 cases, even though the pack size never changed — and case-insensitive `CASE`/`CS` shrinkflation on an 8 lb pack (each must flag exactly $28.68, never a bogus per-pound `price_vs_catalog`). It also checks the duplicate-invoice flag's dollars to the cent — the demo corpus's duplicate is $82.98, and the detector must report exactly that.
 
-The copilot SQL sandbox is separately verified — `npm test` runs 59 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
+The copilot SQL sandbox is separately verified — `npm test` runs 61 cases: honest analytical queries execute correctly against an in-memory evaluator (including `COUNT(DISTINCT …)`, `DATE_PART`/`EXTRACT`, `HAVING` over aliased and raw aggregates, `GROUP BY` on a SELECT alias, and `ORDER BY` on an unselected column); every attack shape (multi-statement, UNION, schema-qualified, write verbs, function abuse) is refused.
 
 And the walls themselves — `npm run verify:rls` against the live backend runs 15 checks: it signs up two throwaway tenants, plants rows, and asserts cross-tenant reads return zero rows, cross-tenant writes are refused, anon reads are permission-denied, copilot-shaped attack queries die at Postgres, a self-seating privilege-escalation into another tenant's `restaurant_members` is refused, and forging a demo restaurant is refused. *(Output refreshed after each deploy; see `docs/rls-verification.md`.)*
 
@@ -140,7 +140,7 @@ src/lib/ingest/        extraction + deterministic detection core (the eval tests
 src/lib/copilot/       SQL sandbox: validator, in-memory evaluator, executor
 src/app/               Next.js 16 — landing, demo, attack sandbox, portal, auth'd app
 scripts/eval.ts        quantitative detection benchmark (npm run eval)
-scripts/tests/         36-case copilot sandbox suite (npm test)
+scripts/tests/         61-case copilot sandbox suite (npm test)
 scripts/verify-rls.ts  live-database isolation proof (npm run verify:rls)
 scripts/gen-demo-seed.mjs    deterministic demo dataset → migration generator
 eval/demo-dataset.mjs        canonical dataset: single source of truth
@@ -152,7 +152,7 @@ docs/                  architecture, security model, verification outputs
 ```bash
 npm install
 npm run dev        # local Next.js — the demo shell renders without a backend
-npm test           # copilot sandbox: 59 cases
+npm test           # copilot sandbox: 61 cases
 npm run eval       # detection benchmark: must print EVAL PASS
 npm run gen:seed   # regenerate the demo seed migration (never hand-edit it)
 ```
