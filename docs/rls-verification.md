@@ -12,8 +12,8 @@ JWT and from the anonymous publishable key.
 backend: https://blastguard.backend.amplify.app
 
 signing up two throwaway tenants…
-tenant A: c860b04b-937f-4671-a819-b1a670488cde
-tenant B: f446d44b-7c2e-4293-8d11-db517c988db0
+tenant A: dd01ca1e-9bb6-4bdf-8caa-aee5304715e2
+tenant B: 0e2ca3fc-89de-4949-9ecb-89a911c4dada
 
 ✓ tenant A reading tenant B invoice → zero rows (not an error)
 ✓ tenant A full-table scan sees only its own rows
@@ -30,8 +30,13 @@ tenant B: f446d44b-7c2e-4293-8d11-db517c988db0
 ✓ tenant A self-seating as owner of the demo restaurant → refused
 ✓ tenant A creating a demo restaurant → refused
 ✓ anon demo_dataset flag_amount baseline sums to $261.27
+✓ attacker (anon) reads the public portal and learns dispute.id
+✓ attacker inserting a flag onto the victim dispute → refused
+✓ attacker inserting a dispute_response onto the victim dispute → refused
+✓ victim portal flag count unchanged after attack attempts
+✓ victim portal response count unchanged after attack attempts
 
-15 passed, 0 failed
+20 passed, 0 failed
 
 ✓ RLS VERIFIED — the walls are real
 ```
@@ -45,11 +50,16 @@ Two properties worth reading slowly:
   `permission denied` on every tenant table, yet reads the demo freely
   through fixed-shape SECURITY DEFINER windows — the demo is public *by
   grant design*, not by the data being public.
-- The last four checks are the privilege-escalation regressions: an
-  authenticated tenant cannot seat itself as `owner` of another tenant's
-  `restaurant_members`, cannot hijack the demo restaurant the same way, and
-  cannot create a new demo restaurant. Migration 12 tightened the bootstrap
-  policy to require proof the caller owns a non-demo restaurant.
+- The privilege-escalation regressions (migration 12): an authenticated tenant
+  cannot seat itself as `owner` of another tenant's `restaurant_members`, cannot
+  hijack the demo restaurant the same way, and cannot create a new demo
+  restaurant. Migration 12 tightened the bootstrap policy to require proof the
+  caller owns a non-demo restaurant.
+- The final five checks are the cross-tenant referential-integrity regression
+  (migration 14): an attacker who reads a victim dispute id from a public portal
+  token still cannot attach a `flags` row or a `dispute_responses` impersonation
+  to that dispute from its own tenant. Both inserts are refused, and the victim's
+  portal shows the same flag and response counts before and after.
 
 ## The copilot attack sandbox, live
 
